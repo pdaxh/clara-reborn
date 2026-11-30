@@ -106,23 +106,23 @@ def create_server(session: LearningSession | None = None) -> MCPServer:
     def start_quiz() -> dict[str, Any]:
         """Start a quiz for the current section (TEACHING or RETEACHING -> QUIZZING).
 
-        Returns question ids and texts; the answers are kept by the server.
-        Ask the student the questions one at a time.
+        Returns the first question. The server keeps the answers and the order;
+        each submit_answer returns the next question.
         """
         return _flow(session.start_quiz)
 
     @server.tool()
     def submit_answer(
-        question_id: Annotated[str, Field(description="Question id from start_quiz.")],
         answer: Annotated[
             str, Field(description="The student's answer exactly as they wrote it.")
         ],
     ) -> dict[str, Any]:
-        """Grade the student's answer to one quiz question. Each question can be answered once.
+        """Grade the student's answer to the current quiz question and return the next one.
 
         Only submit what the student actually answered; never answer on their behalf.
+        An unreadable answer is not recorded, so the student can try again.
         """
-        return _flow(session.submit_answer, question_id, answer)
+        return _flow(session.submit_answer, answer)
 
     @server.tool()
     def finish_quiz() -> dict[str, Any]:

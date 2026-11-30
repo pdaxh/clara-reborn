@@ -59,16 +59,20 @@ async def test_full_section_flow_through_mcp():
         assert section["number"] == 1
 
         quiz = await call(client, "start_quiz")
-        assert all(set(q) == {"id", "text"} for q in quiz["questions"])
+        assert quiz["next_question"]["number"] == 1
+
+        unreadable = await call(client, "submit_answer", answer="hmm")
+        assert unreadable["recorded"] is False
 
         # Answer correctly using the server-side expected values (the "student").
         for question in session.current_attempt.questions:
             expected = question.expected
             result = await call(
-                client, "submit_answer",
-                question_id=question.id, answer=f"{expected.numerator}/{expected.denominator}",
+                client, "submit_answer", answer=f"{expected.numerator}/{expected.denominator}"
             )
+            assert result["question"] == question.text
             assert result["correct"] is True
+        assert result["next_question"] is None
 
         assessment = await call(client, "finish_quiz")
         assert assessment["mastered"] is True

@@ -5,7 +5,13 @@ import pytest
 from core.agent_loop import AgentLoopError, ToolCallRecord, TurnResult
 from core.llm import LLMError
 from interfaces import cli
-from interfaces.cli import MAX_HISTORY_MESSAGES, MAX_INPUT_CHARS, describe_tool_call, run_chat
+from interfaces.cli import (
+    MAX_HISTORY_MESSAGES,
+    MAX_INPUT_CHARS,
+    describe_status,
+    describe_tool_call,
+    run_chat,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -168,3 +174,50 @@ async def test_read_line_propagates_eof(monkeypatch):
 
     with pytest.raises(EOFError):
         await cli.read_line("Du:")
+
+
+async def test_status_line_is_printed_after_each_reply():
+    output = []
+
+    async def status_fn():
+        return "[TEACHING · 1/5 Simplifying]"
+
+    await run_chat(FakeModel(), input_fn=scripted_input("Hej"), output_fn=output.append,
+                   status_fn=status_fn)
+
+    assert output.index("[TEACHING · 1/5 Simplifying]") == output.index("\nClara: svar 1") + 1
+
+
+@pytest.mark.parametrize(
+    "resource_text, expected",
+    [
+        ('{"state": "ONBOARDING", "section": null}', "[ONBOARDING]"),
+        ('{"state": "QUIZZING", "section": {"number": 2, "of": 5, "title": "Same"}}',
+         "[QUIZZING · 2/5 Same]"),
+        (None, None),
+        ("not json", None),
+        ("{}", None),
+    ],
+)
+def test_describe_status(resource_text, expected):
+    assert describe_status(resource_text) == expected
+
+
+@pytest.mark.parametrize(
+    "name, arguments, output, expected",
+    [
+        ("submit_answer", {"answer": "3/4"}, {"correct": True, "question": "1/2 + 1/4"},
+         "[tool: submit_answer 3/4 -> correct=True]"),
+        ("submit_answer", {"answer": "hmm"}, {"recorded": False},
+         "[tool: submit_answer hmm -> recorded=False]"),
+        ("start_quiz", {}, {"question_count": 5, "next_question": {"text": "x"}},
+         "[tool: start_quiz -> ok]"),
+        ("continue_after_assessment", {}, {"state": "RETEACHING"},
+         "[tool: continue_after_assessment -> RETEACHING]"),
+        ("start_quiz", {}, {"error": "Not allowed"}, "[tool: start_quiz -> Not allowed]"),
+    ],
+)
+def test_describe_tool_call_summaries(name, arguments, output, expected):
+    record = ToolCallRecord(name, json.dumps(arguments), json.dumps(output))
+
+    assert describe_tool_call(record) == expected

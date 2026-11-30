@@ -17,7 +17,7 @@ def answer_quiz(session, correct_count):
     attempt = session.current_attempt
     for index, question in enumerate(attempt.questions):
         value = question.expected if index < correct_count else question.expected + 1
-        session.submit_answer(question.id, f"{value.numerator}/{value.denominator}")
+        session.submit_answer(f"{value.numerator}/{value.denominator}")
 
 
 def session_in_teaching():
@@ -80,34 +80,56 @@ def test_actions_out_of_order_are_rejected():
 # --- Quiz and assessment -----------------------------------------------------
 
 
-def test_quiz_questions_do_not_reveal_answers():
+def test_quiz_gives_one_question_at_a_time_without_answers():
     session = session_in_teaching()
 
     quiz = session.start_quiz()
 
     assert session.state == S.QUIZZING
-    assert all(set(q) == {"id", "text"} for q in quiz["questions"])
+    assert quiz["question_count"] == 5
+    assert quiz["next_question"] == {"number": 1, "text": session.current_attempt.questions[0].text}
+    assert "expected" not in str(quiz)
 
 
-def test_answers_are_graded_in_code_and_only_once():
+def test_answers_are_graded_in_order_and_return_the_next_question():
     session = session_in_teaching()
     session.start_quiz()
-    question = session.current_attempt.questions[0]
+    first, second = session.current_attempt.questions[:2]
 
-    result = session.submit_answer(question.id, str(question.expected))
+    result = session.submit_answer(str(first.expected))
 
+    assert result["question"] == first.text
     assert result["correct"] is True
-    with pytest.raises(LearningFlowError, match="already been answered"):
-        session.submit_answer(question.id, "1/2")
-    with pytest.raises(LearningFlowError, match="Unknown question"):
-        session.submit_answer("made-up-id", "1/2")
+    assert result["next_question"] == {"number": 2, "text": second.text}
+    assert session.progress()["current_question"]["number"] == 2
+
+
+def test_unreadable_answer_is_not_recorded():
+    session = session_in_teaching()
+    session.start_quiz()
+    first = session.current_attempt.questions[0]
+
+    result = session.submit_answer("vet inte")
+
+    assert result["recorded"] is False
+    assert result["question"] == first.text
+    assert session.current_attempt.results == {}
+
+
+def test_no_answers_after_last_question():
+    session = session_in_teaching()
+    session.start_quiz()
+    answer_quiz(session, correct_count=5)
+
+    with pytest.raises(LearningFlowError, match="All questions are answered"):
+        session.submit_answer("1/2")
 
 
 def test_quiz_cannot_be_finished_with_unanswered_questions():
     session = session_in_teaching()
     session.start_quiz()
 
-    with pytest.raises(LearningFlowError, match="Unanswered"):
+    with pytest.raises(LearningFlowError, match="unanswered"):
         session.finish_quiz()
 
     assert session.state == S.QUIZZING
@@ -129,7 +151,8 @@ def test_mastery_moves_to_next_section():
 
 def test_insufficient_result_leads_to_reteaching_and_a_new_quiz():
     session = session_in_teaching()
-    first_quiz = session.start_quiz()
+    session.start_quiz()
+    first_quiz_ids = [q.id for q in session.current_attempt.questions]
     answer_quiz(session, correct_count=3)
 
     assessment = session.finish_quiz()
@@ -140,8 +163,8 @@ def test_insufficient_result_leads_to_reteaching_and_a_new_quiz():
     assert session.current_section.id == FRACTIONS_CURRICULUM[0].id
     assert session.mastered_sections == []
 
-    second_quiz = session.start_quiz()
-    assert [q["id"] for q in second_quiz["questions"]] != [q["id"] for q in first_quiz["questions"]]
+    session.start_quiz()
+    assert session.current_attempt.questions[0].id != first_quiz_ids[0]
 
 
 def test_assessment_reveals_expected_answers_after_quiz():

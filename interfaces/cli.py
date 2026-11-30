@@ -28,6 +28,7 @@ MAX_INPUT_CHARS = 4000
 MAX_HISTORY_MESSAGES = 20
 # The MCP server's stderr (its logs) goes here instead of into the chat.
 MCP_SERVER_LOG = Path(__file__).resolve().parent.parent / "logs" / "mcp_server.log"
+STATUS_RESOURCE = "clara://study/current-section"
 
 TEXTS = {
     "sv": {
@@ -50,6 +51,7 @@ TEXTS = {
 
 ReplyFn = Callable[[list[Message]], Awaitable[TurnResult]]
 InputFn = Callable[[str], Awaitable[str]]
+StatusFn = Callable[[], Awaitable[str | None]]
 
 
 async def read_line(prompt: str) -> str:
@@ -81,19 +83,54 @@ async def read_line(prompt: str) -> str:
     return await future
 
 
+def describe_status(resource_text: str | None) -> str | None:
+    """Format the learning state resource as one status line, e.g. [TEACHING · 2/5 ...]."""
+    if not resource_text:
+        return None
+    try:
+        status = json.loads(resource_text)
+        state = status["state"]
+        section = status.get("section")
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return None
+    if not section:
+        return f"[{state}]"
+    return f"[{state} · {section['number']}/{section['of']} {section['title']}]"
+
+
+MAX_TOOL_LINE_PART = 80
+
+
+def _summarize_output(output: object) -> str:
+    """Pick the most informative field of a tool result for display."""
+    if not isinstance(output, dict):
+        return str(output)
+    for key in ("error", "result"):
+        if key in output:
+            return str(output[key])
+    if "correct" in output:
+        return f"correct={output['correct']}"
+    if "recorded" in output:
+        return f"recorded={output['recorded']}"
+    if "state" in output:
+        return str(output["state"])
+    return "ok"
+
+
 def describe_tool_call(record: ToolCallRecord) -> str:
-    """Format a tool call as one readable line, so the mechanism is visible."""
+    """Format a tool call as one short line, so the mechanism is visible."""
     try:
         args = json.loads(record.arguments)
         shown_args = " ".join(str(value) for value in args.values())
     except (json.JSONDecodeError, AttributeError):
         shown_args = record.arguments
     try:
-        output = json.loads(record.output)
-        shown_output = output.get("result") or output.get("error") or record.output
-    except (json.JSONDecodeError, AttributeError):
+        shown_output = _summarize_output(json.loads(record.output))
+    except json.JSONDecodeError:
         shown_output = record.output
-    return f"[tool: {record.name} {shown_args} -> {shown_output}]"
+    shown_args = shown_args[:MAX_TOOL_LINE_PART]
+    shown_output = shown_output[:MAX_TOOL_LINE_PART]
+    return f"[tool: {record.name} {shown_args} -> {shown_output}]".replace("  ", " ")
 
 
 async def run_chat(
@@ -101,6 +138,7 @@ async def run_chat(
     language: str = "sv",
     input_fn: InputFn = read_line,
     output_fn: Callable[[str], None] = print,
+    status_fn: StatusFn | None = None,
 ) -> list[Message]:
     """Run the conversation loop until the user exits. Returns the history."""
     texts = TEXTS[language]
@@ -137,6 +175,10 @@ async def run_chat(
         # Only the final text is kept; tool call items live within the turn.
         history.append({"role": "assistant", "content": result.reply})
         output_fn(f"\nClara: {result.reply}")
+        if status_fn is not None:
+            status = await status_fn()
+            if status:
+                output_fn(status)
 
 
 async def run_session(settings: Settings, instructions: str) -> None:
@@ -159,7 +201,10 @@ async def run_session(settings: Settings, instructions: str) -> None:
                     settings.max_tool_iterations,
                 )
 
-            await run_chat(reply_fn, language=settings.language)
+            async def status_fn() -> str | None:
+                return describe_status(await toolbox.read_resource_text(STATUS_RESOURCE))
+
+            await run_chat(reply_fn, language=settings.language, status_fn=status_fn)
 
 
 def main() -> int:

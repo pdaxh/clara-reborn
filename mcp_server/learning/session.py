@@ -121,7 +121,11 @@ class LearningSession:
         }
 
     def start_quiz(self) -> dict[str, Any]:
-        """TEACHING or RETEACHING -> QUIZZING with a new set of questions."""
+        """TEACHING or RETEACHING -> QUIZZING with a new set of questions.
+
+        Only the first question is returned; the next one comes with each answer,
+        so questions are asked one at a time and in order.
+        """
         self._require(LearningState.TEACHING, LearningState.RETEACHING)
         section = self.current_section
         attempt_number = sum(a.section_id == section.id for a in self.attempts) + 1
@@ -132,29 +136,52 @@ class LearningSession:
         self._move_to(LearningState.QUIZZING)
         return {
             "section": section.title,
-            "questions": [{"id": q.id, "text": q.text} for q in questions],
+            "question_count": len(questions),
             "mastery_criterion": section.mastery_criterion,
+            "next_question": self._next_question_info(),
         }
 
-    def submit_answer(self, question_id: str, answer: str) -> dict[str, Any]:
-        """Grade one answer in code. Each question can be answered once."""
+    def _next_question(self) -> Question | None:
+        attempt = self.current_attempt
+        return next((q for q in attempt.questions if q.id not in attempt.results), None)
+
+    def _next_question_info(self) -> dict[str, Any] | None:
+        question = self._next_question()
+        if question is None:
+            return None
+        number = self.current_attempt.questions.index(question) + 1
+        return {"number": number, "text": question.text}
+
+    def submit_answer(self, answer: str) -> dict[str, Any]:
+        """Grade the answer to the current question in code.
+
+        An unreadable answer is not recorded, so the student can try again.
+        """
         self._require(LearningState.QUIZZING)
         attempt = self.current_attempt
-        question = next((q for q in attempt.questions if q.id == question_id), None)
+        question = self._next_question()
         if question is None:
-            raise LearningFlowError(f"Unknown question id: {question_id!r}.")
-        if question_id in attempt.results:
-            raise LearningFlowError(f"Question {question_id} has already been answered.")
+            raise LearningFlowError("All questions are answered; finish the quiz.")
 
         graded = grade(question, answer)
-        attempt.answers[question_id] = answer
-        attempt.results[question_id] = graded.correct
+        if graded.reason == "unreadable":
+            return {
+                "question": question.text,
+                "recorded": False,
+                "reason": graded.reason,
+                "hint": "Answer with a number such as 3/4, 1 1/2 or 0.75.",
+            }
+
+        attempt.answers[question.id] = answer
+        attempt.results[question.id] = graded.correct
         return {
-            "question_id": question_id,
+            "question": question.text,
+            "recorded": True,
             "correct": graded.correct,
             "reason": graded.reason,
             "answered": len(attempt.results),
             "of": len(attempt.questions),
+            "next_question": self._next_question_info(),
         }
 
     def finish_quiz(self) -> dict[str, Any]:
@@ -162,8 +189,8 @@ class LearningSession:
         self._require(LearningState.QUIZZING)
         attempt = self.current_attempt
         if not attempt.is_complete:
-            missing = [q.id for q in attempt.questions if q.id not in attempt.results]
-            raise LearningFlowError(f"Unanswered questions: {missing}.")
+            missing = len(attempt.questions) - len(attempt.results)
+            raise LearningFlowError(f"{missing} unanswered question(s) left.")
         self._move_to(LearningState.ASSESSMENT)
         return self.assessment()
 
@@ -224,6 +251,9 @@ class LearningSession:
                 else self.current_section_info()
             ),
             "mastered_sections": list(self.mastered_sections),
+            "current_question": (
+                self._next_question_info() if self.state == LearningState.QUIZZING else None
+            ),
             "quiz_attempts": [
                 {"section_id": a.section_id, "correct": a.correct_count, "total": len(a.questions)}
                 for a in self.attempts

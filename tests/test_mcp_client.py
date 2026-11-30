@@ -174,3 +174,15 @@ async def test_connect_toolbox_over_stdio():
         output = json.loads(await toolbox.execute("fraction_calculator", ADD_ARGS))
 
     assert output["result"] == "3/4"
+
+
+async def test_read_resource_text_against_real_server():
+    async with Client(server) as client:
+        toolbox = await McpToolbox.discover(client.session, timeout_seconds=5)
+
+        text = await toolbox.read_resource_text("clara://study/current-section")
+        missing = await toolbox.read_resource_text("clara://does-not-exist")
+
+    assert json.loads(text)["state"] in {"ONBOARDING", "STUDY_PLANNING", "TEACHING",
+                                         "QUIZZING", "ASSESSMENT", "RETEACHING", "COMPLETED"}
+    assert missing is None

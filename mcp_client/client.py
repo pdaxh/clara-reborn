@@ -147,6 +147,16 @@ class McpToolbox:
             return _error(f"Tool call failed ({type(exc).__name__}).")
         return format_tool_result(result)
 
+    async def read_resource_text(self, uri: str) -> str | None:
+        """Read a text resource from the server, or None if it is unavailable."""
+        try:
+            result = await self._session.read_resource(uri)
+        except Exception as exc:
+            logger.warning("Reading MCP resource %r failed: %s", uri, type(exc).__name__)
+            return None
+        texts = [c.text for c in getattr(result, "contents", []) if hasattr(c, "text")]
+        return "\n".join(texts) if texts else None
+
 
 @asynccontextmanager
 async def connect_toolbox(
