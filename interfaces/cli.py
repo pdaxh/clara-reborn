@@ -2,15 +2,18 @@
 
 `run_chat` is the conversation loop. It only depends on a `reply_fn`
 callable, so it can be tested with fakes and does not know about OpenAI.
-`main` wires configuration, instructions and the OpenAI client together.
+`main` wires configuration, instructions, the OpenAI client and the agent
+loop together.
 """
 
+import json
 import sys
 from collections.abc import Callable
 
+from core.agent_loop import AgentLoopError, ToolCallRecord, TurnResult, run_turn
 from core.config import ConfigError, load_settings
 from core.instructions import InstructionsError, load_instructions
-from core.llm import LLMError, Message, create_client, generate_reply
+from core.llm import LLMError, Message, create_client
 
 EXIT_COMMANDS = {"exit", "quit", "avsluta"}
 MAX_INPUT_CHARS = 4000
@@ -34,7 +37,22 @@ TEXTS = {
     },
 }
 
-ReplyFn = Callable[[list[Message]], str]
+ReplyFn = Callable[[list[Message]], TurnResult]
+
+
+def describe_tool_call(record: ToolCallRecord) -> str:
+    """Format a tool call as one readable line, so the mechanism is visible."""
+    try:
+        args = json.loads(record.arguments)
+        shown_args = " ".join(str(value) for value in args.values())
+    except (json.JSONDecodeError, AttributeError):
+        shown_args = record.arguments
+    try:
+        output = json.loads(record.output)
+        shown_output = output.get("result") or output.get("error") or record.output
+    except (json.JSONDecodeError, AttributeError):
+        shown_output = record.output
+    return f"[tool: {record.name} {shown_args} -> {shown_output}]"
 
 
 def run_chat(
@@ -66,15 +84,18 @@ def run_chat(
 
         history.append({"role": "user", "content": user_text})
         try:
-            reply = reply_fn(history[-MAX_HISTORY_MESSAGES:])
-        except LLMError:
+            result = reply_fn(history[-MAX_HISTORY_MESSAGES:])
+        except (LLMError, AgentLoopError):
             # Drop the unanswered message so history stays user/assistant pairs.
             history.pop()
             output_fn(texts["error"])
             continue
 
-        history.append({"role": "assistant", "content": reply})
-        output_fn(f"\nClara: {reply}")
+        for record in result.tool_calls:
+            output_fn(describe_tool_call(record))
+        # Only the final text is kept; tool call items live within the turn.
+        history.append({"role": "assistant", "content": result.reply})
+        output_fn(f"\nClara: {result.reply}")
 
 
 def main() -> int:
@@ -88,8 +109,14 @@ def main() -> int:
 
     client = create_client(settings)
 
-    def reply_fn(messages: list[Message]) -> str:
-        return generate_reply(client, settings.openai_model, instructions, messages)
+    def reply_fn(messages: list[Message]) -> TurnResult:
+        return run_turn(
+            client,
+            settings.openai_model,
+            instructions,
+            messages,
+            settings.max_tool_iterations,
+        )
 
     run_chat(reply_fn, language=settings.language)
     return 0

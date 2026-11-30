@@ -4,14 +4,13 @@ import pytest
 from openai import OpenAIError
 
 from core.config import Settings
-from core.llm import LLMError, create_client, generate_reply
+from core.llm import LLMError, create_client, create_response
 
 
 class FakeResponses:
     """Stands in for `client.responses`; records the request instead of calling OpenAI."""
 
-    def __init__(self, output_text="Hej! Vad vill du lära dig?", error=None):
-        self.output_text = output_text
+    def __init__(self, error=None):
         self.error = error
         self.calls = []
 
@@ -19,7 +18,7 @@ class FakeResponses:
         self.calls.append(kwargs)
         if self.error is not None:
             raise self.error
-        return SimpleNamespace(output_text=self.output_text)
+        return SimpleNamespace(output=[], output_text="Hej!")
 
 
 def make_client(**kwargs):
@@ -27,45 +26,48 @@ def make_client(**kwargs):
 
 
 MESSAGES = [{"role": "user", "content": "Hej Clara"}]
+TOOLS = [{"type": "function", "name": "noop"}]
 
 
-def test_reply_text_is_returned_and_stripped():
-    client = make_client(output_text="  Hej!  \n")
+def test_response_object_is_returned():
+    response = create_response(make_client(), "test-model", "Be kind.", MESSAGES)
 
-    assert generate_reply(client, "test-model", "Be kind.", MESSAGES) == "Hej!"
+    assert response.output_text == "Hej!"
 
 
-def test_request_contains_model_instructions_and_messages():
+def test_request_contains_model_instructions_input_and_store_false():
     client = make_client()
 
-    generate_reply(client, "test-model", "Be kind.", MESSAGES)
+    create_response(client, "test-model", "Be kind.", MESSAGES)
 
     [call] = client.responses.calls
     assert call["model"] == "test-model"
     assert call["instructions"] == "Be kind."
     assert call["input"] == MESSAGES
     assert call["store"] is False
+    assert "tools" not in call
 
 
-def test_sdk_error_is_wrapped():
+def test_tools_are_sent_when_given():
+    client = make_client()
+
+    create_response(client, "test-model", "Be kind.", MESSAGES, tools=TOOLS)
+
+    assert client.responses.calls[0]["tools"] == TOOLS
+
+
+def test_sdk_error_is_wrapped_without_details():
     client = make_client(error=OpenAIError("secret details"))
 
     with pytest.raises(LLMError) as exc_info:
-        generate_reply(client, "test-model", "Be kind.", MESSAGES)
+        create_response(client, "test-model", "Be kind.", MESSAGES)
 
     assert "secret details" not in str(exc_info.value)
 
 
-def test_empty_reply_raises():
-    client = make_client(output_text="   ")
-
-    with pytest.raises(LLMError, match="empty"):
-        generate_reply(client, "test-model", "Be kind.", MESSAGES)
-
-
-def test_empty_messages_raises():
+def test_empty_input_raises():
     with pytest.raises(ValueError):
-        generate_reply(make_client(), "test-model", "Be kind.", [])
+        create_response(make_client(), "test-model", "Be kind.", [])
 
 
 def test_create_client_applies_limits_without_network():
@@ -75,6 +77,7 @@ def test_create_client_applies_limits_without_network():
         language="sv",
         timeout_seconds=12.0,
         max_retries=1,
+        max_tool_iterations=5,
     )
 
     client = create_client(settings)

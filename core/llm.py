@@ -1,8 +1,7 @@
 """Direct communication with the OpenAI Responses API.
 
-This module only knows how to send instructions plus a list of messages to
-the model and return the reply text. It does not manage conversation
-history, tools or learning state; those belong to other modules.
+This module only knows how to send one request and return the raw response.
+Interpreting the response (text or tool calls) is the agent loop's job.
 """
 
 from typing import Any
@@ -13,6 +12,8 @@ from core.config import Settings
 
 # A message as sent to the Responses API: {"role": "user" | "assistant", "content": str}
 Message = dict[str, str]
+# Anything that can go in `input`: messages, function calls and function call outputs.
+InputItem = dict[str, Any]
 
 
 class LLMError(Exception):
@@ -28,34 +29,34 @@ def create_client(settings: Settings) -> OpenAI:
     )
 
 
-def generate_reply(
+def create_response(
     client: Any,
     model: str,
     instructions: str,
-    messages: list[Message],
-) -> str:
-    """Send one request to the model and return the reply text.
+    input_items: list[InputItem],
+    tools: list[dict[str, Any]] | None = None,
+) -> Any:
+    """Send one request to the model and return the SDK response object.
 
     `client` is typed as Any so tests can pass a fake object that only
     implements `responses.create`.
     """
-    if not messages:
-        raise ValueError("messages must contain at least one message.")
+    if not input_items:
+        raise ValueError("input_items must contain at least one item.")
+
+    request: dict[str, Any] = {
+        "model": model,
+        "instructions": instructions,
+        "input": input_items,
+        # We keep conversation history locally, so OpenAI does not need
+        # to store the response for later retrieval.
+        "store": False,
+    }
+    if tools:
+        request["tools"] = tools
 
     try:
-        response = client.responses.create(
-            model=model,
-            instructions=instructions,
-            input=messages,
-            # We keep conversation history locally, so OpenAI does not need
-            # to store the response for later retrieval.
-            store=False,
-        )
+        return client.responses.create(**request)
     except OpenAIError as exc:
         # Only the exception type is exposed; details may contain request data.
         raise LLMError(f"Model request failed ({type(exc).__name__}).") from exc
-
-    text = response.output_text.strip()
-    if not text:
-        raise LLMError("Model returned an empty reply.")
-    return text

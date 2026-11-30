@@ -3,6 +3,7 @@ import pytest
 from core.config import (
     DEFAULT_LANGUAGE,
     DEFAULT_MAX_RETRIES,
+    DEFAULT_MAX_TOOL_ITERATIONS,
     DEFAULT_MODEL,
     DEFAULT_TIMEOUT_SECONDS,
     ConfigError,
@@ -20,6 +21,7 @@ def test_defaults_are_applied_when_only_key_is_set():
     assert settings.language == DEFAULT_LANGUAGE
     assert settings.timeout_seconds == DEFAULT_TIMEOUT_SECONDS
     assert settings.max_retries == DEFAULT_MAX_RETRIES
+    assert settings.max_tool_iterations == DEFAULT_MAX_TOOL_ITERATIONS
 
 
 def test_values_are_read_from_environment():
@@ -30,6 +32,7 @@ def test_values_are_read_from_environment():
             "CLARA_LANGUAGE": "EN",
             "OPENAI_TIMEOUT_SECONDS": "12.5",
             "OPENAI_MAX_RETRIES": "0",
+            "CLARA_MAX_TOOL_ITERATIONS": "3",
         }
     )
 
@@ -37,6 +40,7 @@ def test_values_are_read_from_environment():
     assert settings.language == "en"
     assert settings.timeout_seconds == 12.5
     assert settings.max_retries == 0
+    assert settings.max_tool_iterations == 3
 
 
 @pytest.mark.parametrize("environ", [{}, {"OPENAI_API_KEY": "   "}])
@@ -67,3 +71,9 @@ def test_api_key_is_not_in_repr():
 
     assert FAKE_KEY not in repr(settings)
     assert FAKE_KEY not in str(settings)
+
+
+@pytest.mark.parametrize("value", ["many", "0", "-1"])
+def test_invalid_max_tool_iterations_raises(value):
+    with pytest.raises(ConfigError, match="CLARA_MAX_TOOL_ITERATIONS"):
+        load_settings({"OPENAI_API_KEY": FAKE_KEY, "CLARA_MAX_TOOL_ITERATIONS": value})

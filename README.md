@@ -151,14 +151,18 @@ This is a target structure, not a requirement to create empty modules in advance
 
 ## Current status
 
-Phase 1 (LLM fundamentals) is implemented:
+Phase 1 (LLM fundamentals) and Phase 2 (function calling) are implemented:
 
 - `core/config.py` — validated settings from environment variables and `.env`
 - `core/instructions.py` + `prompts/clara_{sv,en}.md` — Clara's tutoring instructions
 - `core/llm.py` — direct OpenAI Responses API request with timeout and retry limits (`store=False`)
-- `interfaces/cli.py` + `main.py` — terminal chat with in-memory history (most recent 20 messages sent per request), input length limit and exit commands (`exit`, `quit`, `avsluta`, Ctrl+C, Ctrl+D)
+- `core/tools.py` — one local tool, `fraction_calculator`, with a JSON Schema definition (strict mode) and our own argument validation; errors are returned to the model as `{"error": ...}`
+- `core/agent_loop.py` — bounded agent loop: sends tool definitions, executes requested `function_call`s, returns `function_call_output`s with matching `call_id`, and repeats until a text reply or `CLARA_MAX_TOOL_ITERATIONS` model requests
+- `interfaces/cli.py` + `main.py` — terminal chat with in-memory history (most recent 20 messages sent per request), input length limit, a visible `[tool: ...]` line per tool call and exit commands (`exit`, `quit`, `avsluta`, Ctrl+C, Ctrl+D)
 
-Clara has no tools, no MCP and no persistence yet; the conversation is lost when the program exits.
+Tool call items are kept only within a turn; the history between turns contains user and assistant text only. Requests use `store=False`, so the model's function calls are resent with their outputs. Reasoning models would additionally require encrypted reasoning items to be passed back; this is not implemented, so use a non-reasoning model such as `gpt-4o-mini`.
+
+Clara has no MCP and no persistence yet; the conversation is lost when the program exits.
 
 ## Setup
 
@@ -171,7 +175,7 @@ uv run python main.py
 uv run pytest          # automated tests; model calls are mocked
 ```
 
-Phase 1 configuration:
+Configuration:
 
 ```dotenv
 OPENAI_API_KEY=your-api-key-here
@@ -179,9 +183,10 @@ OPENAI_MODEL=gpt-4o-mini
 CLARA_LANGUAGE=sv            # sv or en
 OPENAI_TIMEOUT_SECONDS=30
 OPENAI_MAX_RETRIES=2
+CLARA_MAX_TOOL_ITERATIONS=5  # max model requests per turn
 ```
 
-Later phases are expected to add settings such as `CLARA_DATABASE_PATH`, `CLARA_MAX_TOOL_ITERATIONS` and `LOG_LEVEL`.
+Later phases are expected to add settings such as `CLARA_DATABASE_PATH` and `LOG_LEVEL`.
 
 The model is configurable; verify availability before use. No Google Cloud credentials or Anthropic API key are required for Clara itself.
 

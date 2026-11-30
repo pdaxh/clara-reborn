@@ -1,8 +1,11 @@
+import json
+
 import pytest
 
+from core.agent_loop import AgentLoopError, ToolCallRecord, TurnResult
 from core.llm import LLMError
 from interfaces import cli
-from interfaces.cli import MAX_HISTORY_MESSAGES, MAX_INPUT_CHARS, run_chat
+from interfaces.cli import MAX_HISTORY_MESSAGES, MAX_INPUT_CHARS, describe_tool_call, run_chat
 
 
 def scripted_input(*lines):
@@ -23,15 +26,17 @@ def scripted_input(*lines):
 class FakeModel:
     """Records the messages it receives and replies with a numbered answer."""
 
-    def __init__(self, fail_on_call=None):
+    def __init__(self, fail_on_call=None, error=LLMError, tool_calls=()):
         self.received = []
         self.fail_on_call = fail_on_call
+        self.error = error
+        self.tool_calls = list(tool_calls)
 
     def __call__(self, messages):
         self.received.append([dict(m) for m in messages])
         if len(self.received) == self.fail_on_call:
-            raise LLMError("boom")
-        return f"svar {len(self.received)}"
+            raise self.error("boom")
+        return TurnResult(reply=f"svar {len(self.received)}", tool_calls=self.tool_calls)
 
 
 def test_conversation_builds_history_and_prints_replies():
@@ -81,8 +86,9 @@ def test_empty_and_too_long_input_is_not_sent():
     assert any("för långt" in line for line in output)
 
 
-def test_model_error_is_reported_and_unanswered_message_dropped():
-    model = FakeModel(fail_on_call=1)
+@pytest.mark.parametrize("error", [LLMError, AgentLoopError])
+def test_model_error_is_reported_and_unanswered_message_dropped(error):
+    model = FakeModel(fail_on_call=1, error=error)
     output = []
 
     history = run_chat(model, input_fn=scripted_input("Först", "Sedan"),
@@ -121,3 +127,26 @@ def test_main_returns_error_code_on_missing_config(monkeypatch, capsys):
 
     assert cli.main() == 1
     assert "OPENAI_API_KEY" in capsys.readouterr().err
+
+
+CALCULATOR_RECORD = ToolCallRecord(
+    name="fraction_calculator",
+    arguments=json.dumps({"left": "1/2", "operator": "+", "right": "1/4"}),
+    output=json.dumps({"result": "3/4"}),
+)
+
+
+def test_tool_calls_are_shown_but_not_stored_in_history():
+    model = FakeModel(tool_calls=[CALCULATOR_RECORD])
+    output = []
+
+    history = run_chat(model, input_fn=scripted_input("1/2 + 1/4?"), output_fn=output.append)
+
+    assert "[tool: fraction_calculator 1/2 + 1/4 -> 3/4]" in output
+    assert [m["role"] for m in history] == ["user", "assistant"]
+
+
+def test_describe_tool_call_shows_errors_and_survives_bad_json():
+    error_record = ToolCallRecord("fraction_calculator", "not json", json.dumps({"error": "bad"}))
+
+    assert describe_tool_call(error_record) == "[tool: fraction_calculator not json -> bad]"

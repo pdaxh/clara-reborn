@@ -17,6 +17,7 @@ DEFAULT_MODEL = "gpt-4o-mini"
 DEFAULT_LANGUAGE = "sv"
 DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_MAX_RETRIES = 2
+DEFAULT_MAX_TOOL_ITERATIONS = 5
 
 
 class ConfigError(Exception):
@@ -30,6 +31,7 @@ class Settings:
     language: str
     timeout_seconds: float
     max_retries: int
+    max_tool_iterations: int
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
@@ -60,8 +62,11 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     timeout_seconds = _parse_positive_float(
         environ, "OPENAI_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS
     )
-    max_retries = _parse_non_negative_int(
-        environ, "OPENAI_MAX_RETRIES", DEFAULT_MAX_RETRIES
+    max_retries = _parse_int(
+        environ, "OPENAI_MAX_RETRIES", DEFAULT_MAX_RETRIES, minimum=0
+    )
+    max_tool_iterations = _parse_int(
+        environ, "CLARA_MAX_TOOL_ITERATIONS", DEFAULT_MAX_TOOL_ITERATIONS, minimum=1
     )
 
     return Settings(
@@ -70,6 +75,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         language=language,
         timeout_seconds=timeout_seconds,
         max_retries=max_retries,
+        max_tool_iterations=max_tool_iterations,
     )
 
 
@@ -86,7 +92,7 @@ def _parse_positive_float(environ, name, default):
     return value
 
 
-def _parse_non_negative_int(environ, name, default):
+def _parse_int(environ, name, default, minimum):
     raw = environ.get(name)
     if raw is None or raw.strip() == "":
         return default
@@ -94,6 +100,6 @@ def _parse_non_negative_int(environ, name, default):
         value = int(raw)
     except ValueError:
         raise ConfigError(f"{name} must be an integer, got {raw!r}.") from None
-    if value < 0:
-        raise ConfigError(f"{name} must be 0 or greater, got {value}.")
+    if value < minimum:
+        raise ConfigError(f"{name} must be {minimum} or greater, got {value}.")
     return value
