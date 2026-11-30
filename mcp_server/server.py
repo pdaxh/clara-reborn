@@ -106,8 +106,8 @@ def create_server(session: LearningSession | None = None) -> MCPServer:
     def start_quiz() -> dict[str, Any]:
         """Start a quiz for the current section (TEACHING or RETEACHING -> QUIZZING).
 
-        Returns the first question. The server keeps the answers and the order;
-        each submit_answer returns the next question.
+        The questions are not returned here. The current question is available
+        from get_learning_progress, and each submit_answer returns the next one.
         """
         return _flow(session.start_quiz)
 

@@ -123,8 +123,9 @@ class LearningSession:
     def start_quiz(self) -> dict[str, Any]:
         """TEACHING or RETEACHING -> QUIZZING with a new set of questions.
 
-        Only the first question is returned; the next one comes with each answer,
-        so questions are asked one at a time and in order.
+        The questions are not returned here; the current one is available from
+        `progress()` and the next one comes with each answer, so questions are
+        asked one at a time and in order.
         """
         self._require(LearningState.TEACHING, LearningState.RETEACHING)
         section = self.current_section
@@ -138,7 +139,7 @@ class LearningSession:
             "section": section.title,
             "question_count": len(questions),
             "mastery_criterion": section.mastery_criterion,
-            "next_question": self._next_question_info(),
+            "state": self.state,
         }
 
     def _next_question(self) -> Question | None:
@@ -149,8 +150,8 @@ class LearningSession:
         question = self._next_question()
         if question is None:
             return None
-        number = self.current_attempt.questions.index(question) + 1
-        return {"number": number, "text": question.text}
+        questions = self.current_attempt.questions
+        return {"number": questions.index(question) + 1, "of": len(questions), "text": question.text}
 
     def submit_answer(self, answer: str) -> dict[str, Any]:
         """Grade the answer to the current question in code.
@@ -170,6 +171,7 @@ class LearningSession:
                 "recorded": False,
                 "reason": graded.reason,
                 "hint": "Answer with a number such as 3/4, 1 1/2 or 0.75.",
+                "next_question": self._next_question_info(),  # still the same question
             }
 
         attempt.answers[question.id] = answer

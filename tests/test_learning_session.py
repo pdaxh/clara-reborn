@@ -87,7 +87,10 @@ def test_quiz_gives_one_question_at_a_time_without_answers():
 
     assert session.state == S.QUIZZING
     assert quiz["question_count"] == 5
-    assert quiz["next_question"] == {"number": 1, "text": session.current_attempt.questions[0].text}
+    assert "next_question" not in quiz
+    assert session.progress()["current_question"] == {
+        "number": 1, "of": 5, "text": session.current_attempt.questions[0].text
+    }
     assert "expected" not in str(quiz)
 
 
@@ -100,7 +103,7 @@ def test_answers_are_graded_in_order_and_return_the_next_question():
 
     assert result["question"] == first.text
     assert result["correct"] is True
-    assert result["next_question"] == {"number": 2, "text": second.text}
+    assert result["next_question"] == {"number": 2, "of": 5, "text": second.text}
     assert session.progress()["current_question"]["number"] == 2
 
 

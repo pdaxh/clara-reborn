@@ -151,7 +151,7 @@ This is a target structure, not a requirement to create empty modules in advance
 
 ## Current status
 
-Phases 1–4 are implemented: LLM fundamentals, function calling, a standalone MCP server and MCP integration.
+Phases 1–4 are implemented (LLM fundamentals, function calling, a standalone MCP server and MCP integration), and Phase 5 is implemented for a fractions pilot (grades 6–9).
 
 - `core/config.py` — validated settings from environment variables and `.env`
 - `core/instructions.py` + `prompts/clara_{sv,en}.md` — Clara's tutoring instructions
@@ -164,7 +164,8 @@ Phases 1–4 are implemented: LLM fundamentals, function calling, a standalone M
   - prompt: `teach_concept(concept, grade)`
 - `mcp_server/tools/fractions.py` — pure fraction logic used by the MCP server
 - `mcp_server/learning/` — pure learning domain logic for the pilot (fractions, grades 6–9): learning states with allowed transitions, a fixed five-section curriculum with mastery criteria (4 of 5 correct), quiz generation and grading in code, and a `LearningSession` that requires recorded quiz evidence before moving on. Each server process holds one in-memory session; nothing is stored
-- `interfaces/cli.py` + `main.py` — async terminal chat; starts the MCP server once per session and stops it on exit; in-memory history (most recent 20 messages sent per request), input length limit, a visible `[tool: ...]` line per tool call and exit commands (`exit`, `quit`, `avsluta`, Ctrl+C, Ctrl+D)
+- `core/quiz_flow.py` — the quiz runs in application code: while the state is `QUIZZING`, the student's input goes straight to the server's `submit_answer` (no model call), fixed texts show the verdict and next question, and after the last answer `finish_quiz` and `continue_after_assessment` are called. The result is then given to the model as a developer message so Clara can go through the mistakes. `submit_answer`, `finish_quiz` and `continue_after_assessment` are hidden from the model
+- `interfaces/cli.py` + `main.py` — async terminal chat; starts the MCP server once per session and stops it on exit; shows a status line such as `[TEACHING · 2/5 ...]` from `clara://study/current-section`; in-memory history (most recent 20 messages sent per request), input length limit, a visible `[tool: ...]` line per tool call and exit commands (`exit`, `quit`, `avsluta`, Ctrl+C, Ctrl+D)
 
 How a session works:
 
@@ -178,7 +179,9 @@ Notes and limitations:
 
 - The MCP server's stderr (its logs) is written to `logs/mcp_server.log`, not the chat.
 - The server subprocess only inherits a minimal environment (`HOME`, `PATH`, ...), so `OPENAI_API_KEY` is not passed to it.
-- The agent discovers all MCP tools, including the learning tools, but Clara's prompt does not describe the learning workflow yet (Phase 5.3). The server's resources and prompt are not used by Clara yet.
+- Why the quiz is not run by the model: in a live test `gpt-4o-mini` skipped `submit_answer`, invented questions and judged answers itself. The server never allowed invalid progression, but the experience was broken. Grading and progression are therefore driven by code; the model teaches and gives feedback.
+- During a quiz the student cannot ask Clara questions; every input is treated as an answer (unreadable input is not counted).
+- The `teach_concept` prompt and the fractions guide resource are not used by Clara yet.
 - If the server crashes during a session, tool calls return errors; it is not restarted automatically.
 - Tool call items are kept only within a turn; the history between turns contains user and assistant text only.
 - Reasoning models would additionally require encrypted reasoning items to be passed back with `store=False`; this is not implemented, so use a non-reasoning model such as `gpt-4o-mini`.

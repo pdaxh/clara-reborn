@@ -221,3 +221,48 @@ def test_describe_tool_call_summaries(name, arguments, output, expected):
     record = ToolCallRecord(name, json.dumps(arguments), json.dumps(output))
 
     assert describe_tool_call(record) == expected
+
+
+class FakeQuiz:
+    """Active for `answers` inputs, then finishes with a note for the model."""
+
+    def __init__(self, answers=2, start_after_reply=1):
+        self.remaining = answers
+        self.replies_seen = 0
+        self.start_after_reply = start_after_reply
+        self.received = []
+
+    async def is_active(self):
+        return self.replies_seen >= self.start_after_reply and self.remaining > 0
+
+    async def current_question_line(self):
+        self.replies_seen += 1
+        return "Fråga 1/2: 1/2 + 1/4 = ?" if self.replies_seen == self.start_after_reply else None
+
+    async def answer(self, text):
+        from core.quiz_flow import QuizStep
+
+        self.received.append(text)
+        self.remaining -= 1
+        if self.remaining:
+            return QuizStep(lines=["✓ Rätt!", "Fråga 2/2: 1/3 + 1/3 = ?"])
+        return QuizStep(lines=["Resultat: 2 av 2 rätt."], model_note="QUIZ RESULT NOTE")
+
+
+async def test_quiz_answers_bypass_the_model_and_result_goes_to_model():
+    model = FakeModel()
+    quiz = FakeQuiz()
+    output = []
+
+    history = await run_chat(
+        model, input_fn=scripted_input("Kan vi köra quiz?", "3/4", "2/3"),
+        output_fn=output.append, quiz=quiz,
+    )
+
+    # The model answered "Kan vi köra quiz?" and the final feedback; not the quiz answers.
+    assert len(model.received) == 2
+    assert quiz.received == ["3/4", "2/3"]
+    assert "Fråga 1/2: 1/2 + 1/4 = ?" in output
+    assert output.index("Fråga 2/2: 1/3 + 1/3 = ?") < output.index("Resultat: 2 av 2 rätt.")
+    assert model.received[1][-1] == {"role": "developer", "content": "QUIZ RESULT NOTE"}
+    assert [m["role"] for m in history] == ["user", "assistant", "developer", "assistant"]

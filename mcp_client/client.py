@@ -99,17 +99,30 @@ def _error(message: str) -> str:
 
 
 class McpToolbox:
-    """Discovered MCP tools, exposed in the shape the agent loop expects."""
+    """Discovered MCP tools, exposed in the shape the agent loop expects.
 
-    def __init__(self, session: Any, openai_tools: list[dict[str, Any]], timeout_seconds: float):
+    `hidden_tools` are not offered to the model. The application can still
+    call them with `call_internal`, e.g. to grade quiz answers in code.
+    """
+
+    def __init__(
+        self,
+        session: Any,
+        openai_tools: list[dict[str, Any]],
+        timeout_seconds: float,
+        hidden_tools: frozenset[str] = frozenset(),
+    ):
         # `session` is a ClientSession, or in tests any object with `call_tool`.
         self._session = session
         self._timeout_seconds = timeout_seconds
-        self.openai_tools = openai_tools
-        self._allowed_names = {tool["name"] for tool in openai_tools}
+        self._all_names = {tool["name"] for tool in openai_tools}
+        self.openai_tools = [t for t in openai_tools if t["name"] not in hidden_tools]
+        self._model_names = {tool["name"] for tool in self.openai_tools}
 
     @classmethod
-    async def discover(cls, session: Any, timeout_seconds: float) -> "McpToolbox":
+    async def discover(
+        cls, session: Any, timeout_seconds: float, hidden_tools: frozenset[str] = frozenset()
+    ) -> "McpToolbox":
         """List the server's tools (following pagination) and translate them."""
         tools: list[mcp_types.Tool] = []
         cursor = None
@@ -122,11 +135,11 @@ class McpToolbox:
                 break
 
         openai_tools = [t for t in (to_openai_tool(tool) for tool in tools) if t is not None]
-        return cls(session, openai_tools, timeout_seconds)
+        return cls(session, openai_tools, timeout_seconds, hidden_tools)
 
     async def execute(self, name: str, arguments_json: str) -> str:
         """Run a tool requested by the model. Always returns a string, never raises."""
-        if name not in self._allowed_names:
+        if name not in self._model_names:
             return _error(f"Unknown tool: {name!r}.")
         if len(arguments_json) > MAX_ARGUMENTS_CHARS:
             return _error("Arguments are too long.")
@@ -136,7 +149,15 @@ class McpToolbox:
             return _error("Arguments are not valid JSON.")
         if not isinstance(arguments, dict):
             return _error("Arguments must be a JSON object.")
+        return await self._call(name, arguments)
 
+    async def call_internal(self, name: str, arguments: dict[str, Any]) -> str:
+        """Call any discovered tool from application code (not from the model)."""
+        if name not in self._all_names:
+            return _error(f"Unknown tool: {name!r}.")
+        return await self._call(name, arguments)
+
+    async def _call(self, name: str, arguments: dict[str, Any]) -> str:
         try:
             result = await self._session.call_tool(
                 name, arguments, read_timeout_seconds=self._timeout_seconds
@@ -163,6 +184,7 @@ async def connect_toolbox(
     params: StdioServerParameters,
     timeout_seconds: float,
     errlog: TextIO = sys.stderr,
+    hidden_tools: frozenset[str] = frozenset(),
 ) -> AsyncIterator[McpToolbox]:
     """Start the server, run the handshake and yield a toolbox.
 
@@ -174,4 +196,4 @@ async def connect_toolbox(
             read_stream, write_stream, read_timeout_seconds=timeout_seconds
         ) as session:
             await session.initialize()
-            yield await McpToolbox.discover(session, timeout_seconds)
+            yield await McpToolbox.discover(session, timeout_seconds, hidden_tools)

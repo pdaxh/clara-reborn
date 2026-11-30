@@ -59,7 +59,9 @@ async def test_full_section_flow_through_mcp():
         assert section["number"] == 1
 
         quiz = await call(client, "start_quiz")
-        assert quiz["next_question"]["number"] == 1
+        assert quiz["state"] == "QUIZZING"
+        progress = await call(client, "get_learning_progress")
+        assert progress["current_question"]["number"] == 1
 
         unreadable = await call(client, "submit_answer", answer="hmm")
         assert unreadable["recorded"] is False

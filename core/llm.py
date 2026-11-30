@@ -10,7 +10,8 @@ from openai import AsyncOpenAI, OpenAIError
 
 from core.config import Settings
 
-# A message as sent to the Responses API: {"role": "user" | "assistant", "content": str}
+# A message as sent to the Responses API:
+# {"role": "user" | "assistant" | "developer", "content": str}
 Message = dict[str, str]
 # Anything that can go in `input`: messages, function calls and function call outputs.
 InputItem = dict[str, Any]

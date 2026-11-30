@@ -20,6 +20,7 @@ from core.agent_loop import AgentLoopError, ToolCallRecord, TurnResult, run_turn
 from core.config import ConfigError, Settings, load_settings
 from core.instructions import InstructionsError, load_instructions
 from core.llm import LLMError, Message, create_client
+from core.quiz_flow import APP_CONTROLLED_TOOLS, QuizFlow
 from mcp_client.client import clara_server_parameters, connect_toolbox
 
 EXIT_COMMANDS = {"exit", "quit", "avsluta"}
@@ -139,8 +140,14 @@ async def run_chat(
     input_fn: InputFn = read_line,
     output_fn: Callable[[str], None] = print,
     status_fn: StatusFn | None = None,
+    quiz: QuizFlow | None = None,
 ) -> list[Message]:
-    """Run the conversation loop until the user exits. Returns the history."""
+    """Run the conversation loop until the user exits. Returns the history.
+
+    While a quiz is active, answers go to `quiz` (graded in code) instead of
+    the model. When the quiz finishes, the server's result is added to the
+    history as a developer message and the model gives feedback.
+    """
     texts = TEXTS[language]
     history: list[Message] = []
     output_fn(texts["greeting"])
@@ -161,12 +168,24 @@ async def run_chat(
             output_fn(texts["too_long"])
             continue
 
-        history.append({"role": "user", "content": user_text})
+        if quiz is not None and await quiz.is_active():
+            step = await quiz.answer(user_text)
+            for line in step.lines:
+                output_fn(line)
+            if step.model_note is None:
+                continue  # Next question already shown; no model call during the quiz.
+            # Quiz finished: let the model give feedback based on the server's result.
+            history.append({"role": "developer", "content": step.model_note})
+        else:
+            history.append({"role": "user", "content": user_text})
+
         try:
             result = await reply_fn(history[-MAX_HISTORY_MESSAGES:])
         except (LLMError, AgentLoopError):
-            # Drop the unanswered message so history stays user/assistant pairs.
-            history.pop()
+            # Drop an unanswered user message so history stays user/assistant pairs.
+            # A quiz result note is kept so the model still gets it next time.
+            if history[-1]["role"] == "user":
+                history.pop()
             output_fn(texts["error"])
             continue
 
@@ -179,6 +198,11 @@ async def run_chat(
             status = await status_fn()
             if status:
                 output_fn(status)
+        if quiz is not None:
+            # The model started a quiz: the application shows the first question.
+            question = await quiz.current_question_line()
+            if question:
+                output_fn(question)
 
 
 async def run_session(settings: Settings, instructions: str) -> None:
@@ -188,7 +212,10 @@ async def run_session(settings: Settings, instructions: str) -> None:
 
     with MCP_SERVER_LOG.open("a", encoding="utf-8") as server_log:
         async with connect_toolbox(
-            clara_server_parameters(), settings.mcp_timeout_seconds, errlog=server_log
+            clara_server_parameters(),
+            settings.mcp_timeout_seconds,
+            errlog=server_log,
+            hidden_tools=APP_CONTROLLED_TOOLS,
         ) as toolbox:
 
             async def reply_fn(messages: list[Message]) -> TurnResult:
@@ -204,7 +231,8 @@ async def run_session(settings: Settings, instructions: str) -> None:
             async def status_fn() -> str | None:
                 return describe_status(await toolbox.read_resource_text(STATUS_RESOURCE))
 
-            await run_chat(reply_fn, language=settings.language, status_fn=status_fn)
+            quiz = QuizFlow(toolbox, settings.language)
+            await run_chat(reply_fn, language=settings.language, status_fn=status_fn, quiz=quiz)
 
 
 def main() -> int:
