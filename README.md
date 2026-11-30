@@ -149,20 +149,39 @@ clara-core/
 
 This is a target structure, not a requirement to create empty modules in advance.
 
-## Setup (planned)
+## Current status
 
-Prerequisites: Python 3.11+, uv and an OpenAI API key with model access and billing configured. Once Phase 1 has created the project configuration, run `uv sync`, create a local `.env` from `.env.example`, and run `uv run python main.py`. These commands are not yet runnable in a documentation-only repository.
+Phase 1 (LLM fundamentals) is implemented:
 
-Example configuration:
+- `core/config.py` — validated settings from environment variables and `.env`
+- `core/instructions.py` + `prompts/clara_{sv,en}.md` — Clara's tutoring instructions
+- `core/llm.py` — direct OpenAI Responses API request with timeout and retry limits (`store=False`)
+- `interfaces/cli.py` + `main.py` — terminal chat with in-memory history (most recent 20 messages sent per request), input length limit and exit commands (`exit`, `quit`, `avsluta`, Ctrl+C, Ctrl+D)
+
+Clara has no tools, no MCP and no persistence yet; the conversation is lost when the program exits.
+
+## Setup
+
+Prerequisites: Python 3.11+, uv and an OpenAI API key with model access and billing configured.
+
+```bash
+uv sync
+cp .env.example .env   # then add your key to .env
+uv run python main.py
+uv run pytest          # automated tests; model calls are mocked
+```
+
+Phase 1 configuration:
 
 ```dotenv
 OPENAI_API_KEY=your-api-key-here
 OPENAI_MODEL=gpt-4o-mini
-CLARA_LANGUAGE=sv
-CLARA_DATABASE_PATH=data/clara.db
-CLARA_MAX_TOOL_ITERATIONS=10
-LOG_LEVEL=INFO
+CLARA_LANGUAGE=sv            # sv or en
+OPENAI_TIMEOUT_SECONDS=30
+OPENAI_MAX_RETRIES=2
 ```
+
+Later phases are expected to add settings such as `CLARA_DATABASE_PATH`, `CLARA_MAX_TOOL_ITERATIONS` and `LOG_LEVEL`.
 
 The model is configurable; verify availability before use. No Google Cloud credentials or Anthropic API key are required for Clara itself.
 

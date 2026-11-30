@@ -1,0 +1,123 @@
+import pytest
+
+from core.llm import LLMError
+from interfaces import cli
+from interfaces.cli import MAX_HISTORY_MESSAGES, MAX_INPUT_CHARS, run_chat
+
+
+def scripted_input(*lines):
+    """Return an input function that yields the given lines, then raises EOFError."""
+    remaining = list(lines)
+
+    def input_fn(prompt):
+        if not remaining:
+            raise EOFError
+        item = remaining.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    return input_fn
+
+
+class FakeModel:
+    """Records the messages it receives and replies with a numbered answer."""
+
+    def __init__(self, fail_on_call=None):
+        self.received = []
+        self.fail_on_call = fail_on_call
+
+    def __call__(self, messages):
+        self.received.append([dict(m) for m in messages])
+        if len(self.received) == self.fail_on_call:
+            raise LLMError("boom")
+        return f"svar {len(self.received)}"
+
+
+def test_conversation_builds_history_and_prints_replies():
+    model = FakeModel()
+    output = []
+
+    history = run_chat(model, input_fn=scripted_input("Hej", "Vad är 2+2?", "avsluta"),
+                       output_fn=output.append)
+
+    assert history == [
+        {"role": "user", "content": "Hej"},
+        {"role": "assistant", "content": "svar 1"},
+        {"role": "user", "content": "Vad är 2+2?"},
+        {"role": "assistant", "content": "svar 2"},
+    ]
+    # The second request includes the earlier turn, so the model sees context.
+    assert len(model.received[1]) == 3
+    assert any("svar 2" in line for line in output)
+
+
+@pytest.mark.parametrize("command", ["exit", "QUIT", "avsluta"])
+def test_exit_commands_stop_without_calling_model(command):
+    model = FakeModel()
+
+    history = run_chat(model, input_fn=scripted_input(command), output_fn=lambda _: None)
+
+    assert history == []
+    assert model.received == []
+
+
+@pytest.mark.parametrize("interrupt", [EOFError(), KeyboardInterrupt()])
+def test_ctrl_d_and_ctrl_c_exit_gracefully(interrupt):
+    history = run_chat(FakeModel(), input_fn=scripted_input(interrupt),
+                       output_fn=lambda _: None)
+
+    assert history == []
+
+
+def test_empty_and_too_long_input_is_not_sent():
+    model = FakeModel()
+    output = []
+
+    run_chat(model, input_fn=scripted_input("   ", "x" * (MAX_INPUT_CHARS + 1)),
+             output_fn=output.append)
+
+    assert model.received == []
+    assert any("för långt" in line for line in output)
+
+
+def test_model_error_is_reported_and_unanswered_message_dropped():
+    model = FakeModel(fail_on_call=1)
+    output = []
+
+    history = run_chat(model, input_fn=scripted_input("Först", "Sedan"),
+                       output_fn=output.append)
+
+    assert history == [
+        {"role": "user", "content": "Sedan"},
+        {"role": "assistant", "content": "svar 2"},
+    ]
+    assert any("Kunde inte" in line for line in output)
+
+
+def test_only_recent_history_is_sent():
+    model = FakeModel()
+    lines = [f"fråga {i}" for i in range(MAX_HISTORY_MESSAGES)]
+
+    run_chat(model, input_fn=scripted_input(*lines), output_fn=lambda _: None)
+
+    assert len(model.received[-1]) == MAX_HISTORY_MESSAGES
+    assert model.received[-1][-1]["content"] == lines[-1]
+
+
+def test_english_texts_are_used():
+    output = []
+
+    run_chat(FakeModel(), language="en", input_fn=scripted_input("exit"),
+             output_fn=output.append)
+
+    assert "Clara" in output[0] and "learn" in output[0]
+
+
+def test_main_returns_error_code_on_missing_config(monkeypatch, capsys):
+    # Prevent reading the developer's real .env file.
+    monkeypatch.setattr("core.config.load_dotenv", lambda: False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    assert cli.main() == 1
+    assert "OPENAI_API_KEY" in capsys.readouterr().err
