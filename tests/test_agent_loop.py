@@ -6,6 +6,9 @@ import pytest
 
 from core.agent_loop import AgentLoopError, run_turn
 from core.llm import LLMError
+from mcp_server.tools.fractions import FractionInputError, calculate
+
+pytestmark = pytest.mark.anyio
 
 MESSAGES = [{"role": "user", "content": "Vad blir 1/2 + 1/4?"}]
 
@@ -32,33 +35,52 @@ class ScriptedClient:
         self.requests = []
         self.responses = self
 
-    def create(self, **kwargs):
+    async def create(self, **kwargs):
         self.requests.append(copy.deepcopy(kwargs))
         return self.remaining.pop(0)
 
 
-def run(client, max_iterations=5, messages=MESSAGES):
-    return run_turn(client, "test-model", "Be kind.", messages, max_iterations)
+class FakeTools:
+    """Stands in for the MCP toolbox: computes fractions locally and records calls."""
+
+    openai_tools = [{"type": "function", "name": "fraction_calculator"}]
+
+    def __init__(self):
+        self.calls = []
+
+    async def execute(self, name, arguments_json):
+        self.calls.append((name, arguments_json))
+        try:
+            return json.dumps(calculate(**json.loads(arguments_json)))
+        except FractionInputError as exc:
+            return json.dumps({"error": str(exc)})
 
 
-def test_text_reply_needs_one_request():
+async def run(client, tools=None, max_iterations=5, messages=MESSAGES):
+    return await run_turn(
+        client, "test-model", "Be kind.", messages, tools or FakeTools(), max_iterations
+    )
+
+
+async def test_text_reply_needs_one_request_and_sends_executor_tools():
     client = ScriptedClient(text_response("Vad tror du själv?"))
 
-    result = run(client)
+    result = await run(client)
 
     assert result.reply == "Vad tror du själv?"
     assert result.tool_calls == []
     assert len(client.requests) == 1
-    assert client.requests[0]["tools"][0]["name"] == "fraction_calculator"
+    assert client.requests[0]["tools"] == FakeTools.openai_tools
 
 
-def test_tool_call_is_executed_and_result_sent_back_with_same_call_id():
+async def test_tool_call_is_executed_and_result_sent_back_with_same_call_id():
     client = ScriptedClient(tool_response(function_call("call_1")), text_response("Det blir 3/4."))
+    tools = FakeTools()
 
-    result = run(client)
+    result = await run(client, tools)
 
     assert result.reply == "Det blir 3/4."
-    assert len(client.requests) == 2
+    assert tools.calls == [("fraction_calculator", function_call("call_1").arguments)]
     second_input = client.requests[1]["input"]
     assert second_input[0] == MESSAGES[0]
     echoed_call, call_output = second_input[1], second_input[2]
@@ -70,13 +92,13 @@ def test_tool_call_is_executed_and_result_sent_back_with_same_call_id():
     assert [r.name for r in result.tool_calls] == ["fraction_calculator"]
 
 
-def test_multiple_tool_calls_in_one_response_are_all_executed():
+async def test_multiple_tool_calls_in_one_response_are_all_executed():
     client = ScriptedClient(
         tool_response(function_call("a"), function_call("b", operator="*")),
         text_response("Klart."),
     )
 
-    result = run(client)
+    result = await run(client)
 
     second_input = client.requests[1]["input"]
     types_and_ids = [(item.get("type"), item.get("call_id")) for item in second_input[1:]]
@@ -89,51 +111,39 @@ def test_multiple_tool_calls_in_one_response_are_all_executed():
     assert [json.loads(r.output)["result"] for r in result.tool_calls] == ["3/4", "1/8"]
 
 
-def test_invalid_tool_arguments_are_returned_to_model_as_error():
+async def test_tool_error_output_is_passed_to_model():
     client = ScriptedClient(
         tool_response(function_call("call_1", right="0", operator="/")),
         text_response("Man kan inte dela med noll."),
     )
 
-    result = run(client)
+    result = await run(client)
 
     output = json.loads(client.requests[1]["input"][2]["output"])
     assert "Division by zero" in output["error"]
     assert result.reply == "Man kan inte dela med noll."
 
 
-def test_unknown_tool_is_not_executed_but_reported():
-    client = ScriptedClient(
-        tool_response(function_call("call_1", name="run_shell")),
-        text_response("Det verktyget finns inte."),
-    )
-
-    run(client)
-
-    output = json.loads(client.requests[1]["input"][2]["output"])
-    assert "Unknown tool" in output["error"]
-
-
-def test_loop_stops_at_max_iterations():
+async def test_loop_stops_at_max_iterations():
     client = ScriptedClient(*[tool_response(function_call(f"c{i}")) for i in range(3)])
 
     with pytest.raises(AgentLoopError, match="3"):
-        run(client, max_iterations=3)
+        await run(client, max_iterations=3)
 
     assert len(client.requests) == 3
 
 
-def test_empty_final_reply_raises():
+async def test_empty_final_reply_raises():
     client = ScriptedClient(text_response("   "))
 
     with pytest.raises(LLMError, match="empty"):
-        run(client)
+        await run(client)
 
 
-def test_caller_history_is_not_modified():
+async def test_caller_history_is_not_modified():
     messages = list(MESSAGES)
     client = ScriptedClient(tool_response(function_call("call_1")), text_response("3/4"))
 
-    run(client, messages=messages)
+    await run(client, messages=messages)
 
     assert messages == MESSAGES

@@ -1,29 +1,39 @@
 """Terminal interface for Clara.
 
-`run_chat` is the conversation loop. It only depends on a `reply_fn`
-callable, so it can be tested with fakes and does not know about OpenAI.
-`main` wires configuration, instructions, the OpenAI client and the agent
-loop together.
+`run_chat` is the conversation loop. It only depends on an async
+`reply_fn` and an async `input_fn`, so it can be tested with fakes and does
+not know about OpenAI or MCP.
+
+`main` wires everything together: configuration, instructions, the OpenAI
+client, the MCP server (started as a subprocess for the whole session) and
+the agent loop.
 """
 
+import asyncio
 import json
 import sys
-from collections.abc import Callable
+import threading
+from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 from core.agent_loop import AgentLoopError, ToolCallRecord, TurnResult, run_turn
-from core.config import ConfigError, load_settings
+from core.config import ConfigError, Settings, load_settings
 from core.instructions import InstructionsError, load_instructions
 from core.llm import LLMError, Message, create_client
+from mcp_client.client import clara_server_parameters, connect_toolbox
 
 EXIT_COMMANDS = {"exit", "quit", "avsluta"}
 MAX_INPUT_CHARS = 4000
 # Only the most recent messages are sent to the model, to bound request size and cost.
 MAX_HISTORY_MESSAGES = 20
+# The MCP server's stderr (its logs) goes here instead of into the chat.
+MCP_SERVER_LOG = Path(__file__).resolve().parent.parent / "logs" / "mcp_server.log"
 
 TEXTS = {
     "sv": {
         "greeting": "Hej! Jag är Clara, din studiehandledare. Vad vill du lära dig idag?\n"
         "(Skriv 'avsluta' för att sluta.)",
+        "prompt": "\nDu: ",
         "goodbye": "Hej då! Lycka till med studierna.",
         "too_long": f"Meddelandet är för långt (max {MAX_INPUT_CHARS} tecken).",
         "error": "Kunde inte få svar från modellen. Försök igen.",
@@ -31,13 +41,44 @@ TEXTS = {
     "en": {
         "greeting": "Hi! I'm Clara, your study tutor. What would you like to learn today?\n"
         "(Type 'exit' to quit.)",
+        "prompt": "\nYou: ",
         "goodbye": "Goodbye! Good luck with your studies.",
         "too_long": f"The message is too long (max {MAX_INPUT_CHARS} characters).",
         "error": "Could not get a reply from the model. Please try again.",
     },
 }
 
-ReplyFn = Callable[[list[Message]], TurnResult]
+ReplyFn = Callable[[list[Message]], Awaitable[TurnResult]]
+InputFn = Callable[[str], Awaitable[str]]
+
+
+async def read_line(prompt: str) -> str:
+    """Read a line from the terminal without blocking the event loop.
+
+    `input()` blocks, so it runs in a daemon thread. A daemon thread does not
+    keep the program alive if the user presses Ctrl+C while it is waiting.
+    """
+    loop = asyncio.get_running_loop()
+    future: asyncio.Future[str] = loop.create_future()
+
+    def deliver(setter, value):
+        if not future.done():
+            setter(value)
+
+    def worker():
+        try:
+            line = input(prompt)
+        except BaseException as exc:  # EOFError (Ctrl+D) or KeyboardInterrupt
+            callback, value = future.set_exception, exc
+        else:
+            callback, value = future.set_result, line
+        try:
+            loop.call_soon_threadsafe(deliver, callback, value)
+        except RuntimeError:
+            pass  # The event loop has already closed.
+
+    threading.Thread(target=worker, daemon=True).start()
+    return await future
 
 
 def describe_tool_call(record: ToolCallRecord) -> str:
@@ -55,10 +96,10 @@ def describe_tool_call(record: ToolCallRecord) -> str:
     return f"[tool: {record.name} {shown_args} -> {shown_output}]"
 
 
-def run_chat(
+async def run_chat(
     reply_fn: ReplyFn,
     language: str = "sv",
-    input_fn: Callable[[str], str] = input,
+    input_fn: InputFn = read_line,
     output_fn: Callable[[str], None] = print,
 ) -> list[Message]:
     """Run the conversation loop until the user exits. Returns the history."""
@@ -68,7 +109,7 @@ def run_chat(
 
     while True:
         try:
-            user_text = input_fn("\nDu: " if language == "sv" else "\nYou: ").strip()
+            user_text = (await input_fn(texts["prompt"])).strip()
         except (EOFError, KeyboardInterrupt):
             output_fn("\n" + texts["goodbye"])
             return history
@@ -84,7 +125,7 @@ def run_chat(
 
         history.append({"role": "user", "content": user_text})
         try:
-            result = reply_fn(history[-MAX_HISTORY_MESSAGES:])
+            result = await reply_fn(history[-MAX_HISTORY_MESSAGES:])
         except (LLMError, AgentLoopError):
             # Drop the unanswered message so history stays user/assistant pairs.
             history.pop()
@@ -98,8 +139,31 @@ def run_chat(
         output_fn(f"\nClara: {result.reply}")
 
 
+async def run_session(settings: Settings, instructions: str) -> None:
+    """Start the MCP server, run the chat, and stop the server afterwards."""
+    client = create_client(settings)
+    MCP_SERVER_LOG.parent.mkdir(exist_ok=True)
+
+    with MCP_SERVER_LOG.open("a", encoding="utf-8") as server_log:
+        async with connect_toolbox(
+            clara_server_parameters(), settings.mcp_timeout_seconds, errlog=server_log
+        ) as toolbox:
+
+            async def reply_fn(messages: list[Message]) -> TurnResult:
+                return await run_turn(
+                    client,
+                    settings.openai_model,
+                    instructions,
+                    messages,
+                    toolbox,
+                    settings.max_tool_iterations,
+                )
+
+            await run_chat(reply_fn, language=settings.language)
+
+
 def main() -> int:
-    """Entry point: load configuration, then start the chat. Returns an exit code."""
+    """Entry point: load configuration, then start the session. Returns an exit code."""
     try:
         settings = load_settings()
         instructions = load_instructions(settings.language)
@@ -107,16 +171,16 @@ def main() -> int:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 1
 
-    client = create_client(settings)
-
-    def reply_fn(messages: list[Message]) -> TurnResult:
-        return run_turn(
-            client,
-            settings.openai_model,
-            instructions,
-            messages,
-            settings.max_tool_iterations,
+    try:
+        asyncio.run(run_session(settings, instructions))
+    except KeyboardInterrupt:
+        # Ctrl+C cancels the session; the MCP server is stopped on the way out.
+        print("\n" + TEXTS[settings.language]["goodbye"])
+    except Exception as exc:
+        # Most likely the MCP server could not be started or stopped responding.
+        print(
+            f"Session error ({type(exc).__name__}). See {MCP_SERVER_LOG} for server logs.",
+            file=sys.stderr,
         )
-
-    run_chat(reply_fn, language=settings.language)
+        return 1
     return 0

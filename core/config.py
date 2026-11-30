@@ -18,6 +18,7 @@ DEFAULT_LANGUAGE = "sv"
 DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_MAX_RETRIES = 2
 DEFAULT_MAX_TOOL_ITERATIONS = 5
+DEFAULT_MCP_TIMEOUT_SECONDS = 10.0
 
 
 class ConfigError(Exception):
@@ -32,6 +33,7 @@ class Settings:
     timeout_seconds: float
     max_retries: int
     max_tool_iterations: int
+    mcp_timeout_seconds: float
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
@@ -68,6 +70,9 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     max_tool_iterations = _parse_int(
         environ, "CLARA_MAX_TOOL_ITERATIONS", DEFAULT_MAX_TOOL_ITERATIONS, minimum=1
     )
+    mcp_timeout_seconds = _parse_positive_float(
+        environ, "CLARA_MCP_TIMEOUT_SECONDS", DEFAULT_MCP_TIMEOUT_SECONDS
+    )
 
     return Settings(
         openai_api_key=api_key,
@@ -76,6 +81,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         timeout_seconds=timeout_seconds,
         max_retries=max_retries,
         max_tool_iterations=max_tool_iterations,
+        mcp_timeout_seconds=mcp_timeout_seconds,
     )
 
 

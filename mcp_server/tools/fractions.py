@@ -1,14 +1,11 @@
 """Exact fraction arithmetic: pure business logic.
 
-This module knows nothing about MCP or OpenAI. The MCP server (and, until
-Phase 4, the agent's local tool) wrap it.
+This module knows nothing about MCP or OpenAI; the MCP server wraps it.
 """
 
 import re
 from fractions import Fraction
 from typing import Any
-
-OPERATORS = ("+", "-", "*", "/")
 
 # Integers, fractions ("3/4") or decimals ("0.5"), optionally negative.
 # Digit counts are capped so huge numbers cannot be used to exhaust resources.

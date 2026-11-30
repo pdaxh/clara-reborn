@@ -15,11 +15,6 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
-
-
 async def test_server_over_stdio():
     params = StdioServerParameters(
         command=sys.executable,

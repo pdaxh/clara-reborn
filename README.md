@@ -151,21 +151,34 @@ This is a target structure, not a requirement to create empty modules in advance
 
 ## Current status
 
-Phases 1 (LLM fundamentals), 2 (function calling) and 3 (MCP fundamentals) are implemented:
+Phases 1–4 are implemented: LLM fundamentals, function calling, a standalone MCP server and MCP integration.
 
 - `core/config.py` — validated settings from environment variables and `.env`
 - `core/instructions.py` + `prompts/clara_{sv,en}.md` — Clara's tutoring instructions
-- `core/llm.py` — direct OpenAI Responses API request with timeout and retry limits (`store=False`)
-- `core/tools.py` — one local tool, `fraction_calculator`, with a JSON Schema definition (strict mode) and our own argument validation; errors are returned to the model as `{"error": ...}`
-- `core/agent_loop.py` — bounded agent loop: sends tool definitions, executes requested `function_call`s, returns `function_call_output`s with matching `call_id`, and repeats until a text reply or `CLARA_MAX_TOOL_ITERATIONS` model requests
-- `interfaces/cli.py` + `main.py` — terminal chat with in-memory history (most recent 20 messages sent per request), input length limit, a visible `[tool: ...]` line per tool call and exit commands (`exit`, `quit`, `avsluta`, Ctrl+C, Ctrl+D)
-
-Tool call items are kept only within a turn; the history between turns contains user and assistant text only. Requests use `store=False`, so the model's function calls are resent with their outputs. Reasoning models would additionally require encrypted reasoning items to be passed back; this is not implemented, so use a non-reasoning model such as `gpt-4o-mini`.
-
+- `core/llm.py` — async OpenAI Responses API request with timeout and retry limits (`store=False`)
+- `core/agent_loop.py` — bounded async agent loop: sends tool definitions, executes requested `function_call`s through a tool executor, returns `function_call_output`s with matching `call_id`, and repeats until a text reply or `CLARA_MAX_TOOL_ITERATIONS` model requests; it does not know that tools come from MCP
+- `mcp_client/client.py` — MCP client: starts the server over STDIO (`stdio_client` + `ClientSession`), runs `initialize` and `tools/list`, translates MCP tool schemas to OpenAI function tools (`strict` only when the schema allows it), and executes `tools/call` for discovered tools only; errors, timeouts and invalid arguments become `{"error": ...}` instead of crashing the turn
 - `mcp_server/server.py` — standalone MCP server (`MCPServer`, STDIO) exposing the tool `fraction_calculator`, the resource `clara://guides/fractions` and the prompt `teach_concept(concept, grade)`; it has no knowledge of OpenAI or the agent
-- `mcp_server/tools/fractions.py` — pure fraction logic, shared by the MCP server and (until Phase 4) the agent's local tool
+- `mcp_server/tools/fractions.py` — pure fraction logic used by the MCP server
+- `interfaces/cli.py` + `main.py` — async terminal chat; starts the MCP server once per session and stops it on exit; in-memory history (most recent 20 messages sent per request), input length limit, a visible `[tool: ...]` line per tool call and exit commands (`exit`, `quit`, `avsluta`, Ctrl+C, Ctrl+D)
 
-The agent does not use the MCP server yet; that is Phase 4. Clara has no persistence yet; the conversation is lost when the program exits.
+How a session works:
+
+```text
+main.py ──► cli: start MCP server subprocess (STDIO) ──► initialize, tools/list
+            per turn: agent loop ──► OpenAI ──► function_call ──► MCP tools/call ──► server
+                                 ◄── function_call_output (same call_id) ◄────────────┘
+```
+
+Notes and limitations:
+
+- The MCP server's stderr (its logs) is written to `logs/mcp_server.log`, not the chat.
+- The server subprocess only inherits a minimal environment (`HOME`, `PATH`, ...), so `OPENAI_API_KEY` is not passed to it.
+- Only MCP tools are used by the agent; the server's resource and prompt are not used by Clara yet.
+- If the server crashes during a session, tool calls return errors; it is not restarted automatically.
+- Tool call items are kept only within a turn; the history between turns contains user and assistant text only.
+- Reasoning models would additionally require encrypted reasoning items to be passed back with `store=False`; this is not implemented, so use a non-reasoning model such as `gpt-4o-mini`.
+- Clara has no persistence yet; the conversation is lost when the program exits.
 
 ## Setup
 
@@ -185,7 +198,21 @@ uv run python -m mcp_server.server     # waits for JSON-RPC on stdin; Ctrl+C to 
 npx @modelcontextprotocol/inspector uv run python -m mcp_server.server
 ```
 
-The second command downloads and starts MCP Inspector (requires Node.js) and opens it in the browser. Start the server as a module (`-m`): `mcp dev mcp_server/server.py` loads the file outside the package and fails to import `mcp_server`. With STDIO, stdout is reserved for protocol messages; the server logs to stderr.
+The second command downloads and starts MCP Inspector (requires Node.js) and opens it in the browser. Open the printed URL including its `MCP_PROXY_AUTH_TOKEN`, check that the transport is STDIO with command `uv` and arguments `run python -m mcp_server.server`, and click **Connect**.
+
+MCP Inspector also has a CLI mode that runs one request and exits (each command starts a fresh server process):
+
+```bash
+INSPECT="npx @modelcontextprotocol/inspector --cli uv run python -m mcp_server.server"
+
+$INSPECT --method tools/list
+$INSPECT --method tools/call --tool-name fraction_calculator \
+  --tool-arg left=1/2 --tool-arg operator=+ --tool-arg right=1/4
+$INSPECT --method resources/read --uri clara://guides/fractions
+$INSPECT --method prompts/get --prompt-name teach_concept --prompt-args concept=fractions grade=8
+```
+
+In zsh, `$INSPECT` is not split into words; run the full command instead, or use `eval "$INSPECT --method tools/list"`. Start the server as a module (`-m`): `mcp dev mcp_server/server.py` loads the file outside the package and fails to import `mcp_server`. With STDIO, stdout is reserved for protocol messages; the server logs to stderr.
 
 Configuration:
 
@@ -196,6 +223,7 @@ CLARA_LANGUAGE=sv            # sv or en
 OPENAI_TIMEOUT_SECONDS=30
 OPENAI_MAX_RETRIES=2
 CLARA_MAX_TOOL_ITERATIONS=5  # max model requests per turn
+CLARA_MCP_TIMEOUT_SECONDS=10 # MCP handshake and tool call timeout
 ```
 
 Later phases are expected to add settings such as `CLARA_DATABASE_PATH` and `LOG_LEVEL`.

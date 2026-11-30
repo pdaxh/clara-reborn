@@ -3,22 +3,33 @@
 For each turn:
 1. Send the conversation (plus tool definitions) to the model.
 2. If the model replies with text only, that is the final answer.
-3. If the model requests tool calls, run them locally and send back the
-   original `function_call` items plus a `function_call_output` for each,
-   matched by `call_id`. Then go to step 1.
+3. If the model requests tool calls, run them through the tool executor and
+   send back the original `function_call` items plus a
+   `function_call_output` for each, matched by `call_id`. Then go to step 1.
 
 Because requests use `store=False`, OpenAI does not remember earlier
 responses. We must therefore resend the model's own function calls
 together with our outputs on every follow-up request.
 
-The loop is bounded by `max_iterations` model requests per turn.
+The loop does not know where tools come from. In Clara the executor is an
+MCP toolbox; in tests it is a fake. The loop is bounded by
+`max_iterations` model requests per turn.
 """
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 from core.llm import InputItem, LLMError, Message, create_response
-from core.tools import execute_tool, tool_definitions
+
+
+class ToolExecutor(Protocol):
+    """What the agent loop needs from a tool provider."""
+
+    openai_tools: list[dict[str, Any]]
+
+    async def execute(self, name: str, arguments_json: str) -> str:
+        """Run a tool and return its output as a string. Must not raise."""
+        ...
 
 
 class AgentLoopError(Exception):
@@ -38,11 +49,12 @@ class TurnResult:
     tool_calls: list[ToolCallRecord] = field(default_factory=list)
 
 
-def run_turn(
+async def run_turn(
     client: Any,
     model: str,
     instructions: str,
     messages: list[Message],
+    tools: ToolExecutor,
     max_iterations: int,
 ) -> TurnResult:
     """Run one turn and return the final reply and the tool calls made."""
@@ -51,7 +63,7 @@ def run_turn(
     records: list[ToolCallRecord] = []
 
     for _ in range(max_iterations):
-        response = create_response(client, model, instructions, items, tool_definitions())
+        response = await create_response(client, model, instructions, items, tools.openai_tools)
         function_calls = [item for item in response.output if item.type == "function_call"]
 
         if not function_calls:
@@ -71,7 +83,7 @@ def run_turn(
                 }
             )
         for call in function_calls:
-            output = execute_tool(call.name, call.arguments)
+            output = await tools.execute(call.name, call.arguments)
             items.append({"type": "function_call_output", "call_id": call.call_id, "output": output})
             records.append(ToolCallRecord(name=call.name, arguments=call.arguments, output=output))
 

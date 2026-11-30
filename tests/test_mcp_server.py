@@ -10,11 +10,6 @@ from mcp_server.server import FRACTIONS_GUIDE, server
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
-
-
 async def test_tool_is_listed_with_schema():
     async with Client(server) as client:
         tools = (await client.list_tools()).tools

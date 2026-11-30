@@ -7,12 +7,14 @@ from core.llm import LLMError
 from interfaces import cli
 from interfaces.cli import MAX_HISTORY_MESSAGES, MAX_INPUT_CHARS, describe_tool_call, run_chat
 
+pytestmark = pytest.mark.anyio
+
 
 def scripted_input(*lines):
     """Return an input function that yields the given lines, then raises EOFError."""
     remaining = list(lines)
 
-    def input_fn(prompt):
+    async def input_fn(prompt):
         if not remaining:
             raise EOFError
         item = remaining.pop(0)
@@ -32,18 +34,18 @@ class FakeModel:
         self.error = error
         self.tool_calls = list(tool_calls)
 
-    def __call__(self, messages):
+    async def __call__(self, messages):
         self.received.append([dict(m) for m in messages])
         if len(self.received) == self.fail_on_call:
             raise self.error("boom")
         return TurnResult(reply=f"svar {len(self.received)}", tool_calls=self.tool_calls)
 
 
-def test_conversation_builds_history_and_prints_replies():
+async def test_conversation_builds_history_and_prints_replies():
     model = FakeModel()
     output = []
 
-    history = run_chat(model, input_fn=scripted_input("Hej", "Vad är 2+2?", "avsluta"),
+    history = await run_chat(model, input_fn=scripted_input("Hej", "Vad är 2+2?", "avsluta"),
                        output_fn=output.append)
 
     assert history == [
@@ -58,28 +60,28 @@ def test_conversation_builds_history_and_prints_replies():
 
 
 @pytest.mark.parametrize("command", ["exit", "QUIT", "avsluta"])
-def test_exit_commands_stop_without_calling_model(command):
+async def test_exit_commands_stop_without_calling_model(command):
     model = FakeModel()
 
-    history = run_chat(model, input_fn=scripted_input(command), output_fn=lambda _: None)
+    history = await run_chat(model, input_fn=scripted_input(command), output_fn=lambda _: None)
 
     assert history == []
     assert model.received == []
 
 
 @pytest.mark.parametrize("interrupt", [EOFError(), KeyboardInterrupt()])
-def test_ctrl_d_and_ctrl_c_exit_gracefully(interrupt):
-    history = run_chat(FakeModel(), input_fn=scripted_input(interrupt),
+async def test_ctrl_d_and_ctrl_c_exit_gracefully(interrupt):
+    history = await run_chat(FakeModel(), input_fn=scripted_input(interrupt),
                        output_fn=lambda _: None)
 
     assert history == []
 
 
-def test_empty_and_too_long_input_is_not_sent():
+async def test_empty_and_too_long_input_is_not_sent():
     model = FakeModel()
     output = []
 
-    run_chat(model, input_fn=scripted_input("   ", "x" * (MAX_INPUT_CHARS + 1)),
+    await run_chat(model, input_fn=scripted_input("   ", "x" * (MAX_INPUT_CHARS + 1)),
              output_fn=output.append)
 
     assert model.received == []
@@ -87,11 +89,11 @@ def test_empty_and_too_long_input_is_not_sent():
 
 
 @pytest.mark.parametrize("error", [LLMError, AgentLoopError])
-def test_model_error_is_reported_and_unanswered_message_dropped(error):
+async def test_model_error_is_reported_and_unanswered_message_dropped(error):
     model = FakeModel(fail_on_call=1, error=error)
     output = []
 
-    history = run_chat(model, input_fn=scripted_input("Först", "Sedan"),
+    history = await run_chat(model, input_fn=scripted_input("Först", "Sedan"),
                        output_fn=output.append)
 
     assert history == [
@@ -101,20 +103,20 @@ def test_model_error_is_reported_and_unanswered_message_dropped(error):
     assert any("Kunde inte" in line for line in output)
 
 
-def test_only_recent_history_is_sent():
+async def test_only_recent_history_is_sent():
     model = FakeModel()
     lines = [f"fråga {i}" for i in range(MAX_HISTORY_MESSAGES)]
 
-    run_chat(model, input_fn=scripted_input(*lines), output_fn=lambda _: None)
+    await run_chat(model, input_fn=scripted_input(*lines), output_fn=lambda _: None)
 
     assert len(model.received[-1]) == MAX_HISTORY_MESSAGES
     assert model.received[-1][-1]["content"] == lines[-1]
 
 
-def test_english_texts_are_used():
+async def test_english_texts_are_used():
     output = []
 
-    run_chat(FakeModel(), language="en", input_fn=scripted_input("exit"),
+    await run_chat(FakeModel(), language="en", input_fn=scripted_input("exit"),
              output_fn=output.append)
 
     assert "Clara" in output[0] and "learn" in output[0]
@@ -136,11 +138,11 @@ CALCULATOR_RECORD = ToolCallRecord(
 )
 
 
-def test_tool_calls_are_shown_but_not_stored_in_history():
+async def test_tool_calls_are_shown_but_not_stored_in_history():
     model = FakeModel(tool_calls=[CALCULATOR_RECORD])
     output = []
 
-    history = run_chat(model, input_fn=scripted_input("1/2 + 1/4?"), output_fn=output.append)
+    history = await run_chat(model, input_fn=scripted_input("1/2 + 1/4?"), output_fn=output.append)
 
     assert "[tool: fraction_calculator 1/2 + 1/4 -> 3/4]" in output
     assert [m["role"] for m in history] == ["user", "assistant"]
@@ -150,3 +152,19 @@ def test_describe_tool_call_shows_errors_and_survives_bad_json():
     error_record = ToolCallRecord("fraction_calculator", "not json", json.dumps({"error": "bad"}))
 
     assert describe_tool_call(error_record) == "[tool: fraction_calculator not json -> bad]"
+
+
+async def test_read_line_returns_input_from_thread(monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda prompt: f"svar på {prompt.strip()}")
+
+    assert await cli.read_line("Du:") == "svar på Du:"
+
+
+async def test_read_line_propagates_eof(monkeypatch):
+    def raise_eof(prompt):
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", raise_eof)
+
+    with pytest.raises(EOFError):
+        await cli.read_line("Du:")

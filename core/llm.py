@@ -6,7 +6,7 @@ Interpreting the response (text or tool calls) is the agent loop's job.
 
 from typing import Any
 
-from openai import OpenAI, OpenAIError
+from openai import AsyncOpenAI, OpenAIError
 
 from core.config import Settings
 
@@ -20,16 +20,16 @@ class LLMError(Exception):
     """Raised when the model request fails or returns no usable text."""
 
 
-def create_client(settings: Settings) -> OpenAI:
-    """Create an OpenAI client with explicit timeout and retry limits."""
-    return OpenAI(
+def create_client(settings: Settings) -> AsyncOpenAI:
+    """Create an async OpenAI client with explicit timeout and retry limits."""
+    return AsyncOpenAI(
         api_key=settings.openai_api_key,
         timeout=settings.timeout_seconds,
         max_retries=settings.max_retries,
     )
 
 
-def create_response(
+async def create_response(
     client: Any,
     model: str,
     instructions: str,
@@ -39,7 +39,7 @@ def create_response(
     """Send one request to the model and return the SDK response object.
 
     `client` is typed as Any so tests can pass a fake object that only
-    implements `responses.create`.
+    implements an async `responses.create`.
     """
     if not input_items:
         raise ValueError("input_items must contain at least one item.")
@@ -56,7 +56,7 @@ def create_response(
         request["tools"] = tools
 
     try:
-        return client.responses.create(**request)
+        return await client.responses.create(**request)
     except OpenAIError as exc:
         # Only the exception type is exposed; details may contain request data.
         raise LLMError(f"Model request failed ({type(exc).__name__}).") from exc
