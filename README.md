@@ -55,7 +55,7 @@ Implement direct model communication, instructions, conversation context, MCP to
 
 ### MCP server
 
-Use the official MCP Python SDK and its FastMCP interface with STDIO transport. No public endpoint is required. Start with a trivial tool before implementing educational capabilities.
+Use the official MCP Python SDK (v2, where the former `FastMCP` class is named `MCPServer`) with STDIO transport. No public endpoint is required. Start with a trivial tool before implementing educational capabilities.
 
 Planned tools:
 
@@ -103,7 +103,7 @@ Use SQLite for persistent student profiles, study plans, sections, objectives, q
 | Python 3.11+ | Application logic |
 | uv | Dependency management |
 | OpenAI Python SDK / Responses API | Direct model requests and function calling |
-| MCP Python SDK / FastMCP | Local MCP client and server |
+| MCP Python SDK 2.x (`MCPServer`, `Client`) | Local MCP client and server |
 | SQLite | Persistence |
 | Pydantic | Structured validation when needed |
 | python-dotenv | Local configuration |
@@ -151,7 +151,7 @@ This is a target structure, not a requirement to create empty modules in advance
 
 ## Current status
 
-Phase 1 (LLM fundamentals) and Phase 2 (function calling) are implemented:
+Phases 1 (LLM fundamentals), 2 (function calling) and 3 (MCP fundamentals) are implemented:
 
 - `core/config.py` — validated settings from environment variables and `.env`
 - `core/instructions.py` + `prompts/clara_{sv,en}.md` — Clara's tutoring instructions
@@ -162,7 +162,10 @@ Phase 1 (LLM fundamentals) and Phase 2 (function calling) are implemented:
 
 Tool call items are kept only within a turn; the history between turns contains user and assistant text only. Requests use `store=False`, so the model's function calls are resent with their outputs. Reasoning models would additionally require encrypted reasoning items to be passed back; this is not implemented, so use a non-reasoning model such as `gpt-4o-mini`.
 
-Clara has no MCP and no persistence yet; the conversation is lost when the program exits.
+- `mcp_server/server.py` — standalone MCP server (`MCPServer`, STDIO) exposing the tool `fraction_calculator`, the resource `clara://guides/fractions` and the prompt `teach_concept(concept, grade)`; it has no knowledge of OpenAI or the agent
+- `mcp_server/tools/fractions.py` — pure fraction logic, shared by the MCP server and (until Phase 4) the agent's local tool
+
+The agent does not use the MCP server yet; that is Phase 4. Clara has no persistence yet; the conversation is lost when the program exits.
 
 ## Setup
 
@@ -174,6 +177,15 @@ cp .env.example .env   # then add your key to .env
 uv run python main.py
 uv run pytest          # automated tests; model calls are mocked
 ```
+
+Run and inspect the MCP server on its own:
+
+```bash
+uv run python -m mcp_server.server     # waits for JSON-RPC on stdin; Ctrl+C to stop
+npx @modelcontextprotocol/inspector uv run python -m mcp_server.server
+```
+
+The second command downloads and starts MCP Inspector (requires Node.js) and opens it in the browser. Start the server as a module (`-m`): `mcp dev mcp_server/server.py` loads the file outside the package and fails to import `mcp_server`. With STDIO, stdout is reserved for protocol messages; the server logs to stderr.
 
 Configuration:
 

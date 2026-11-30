@@ -14,23 +14,9 @@ def args(left, operator, right):
     return {"left": left, "operator": operator, "right": right}
 
 
-@pytest.mark.parametrize(
-    "left, operator, right, expected, decimal",
-    [
-        ("1/2", "+", "1/4", "3/4", "0.75"),
-        ("2/3", "+", "3/4", "17/12", "1.41667"),
-        ("1", "-", "3/2", "-1/2", "-0.5"),
-        ("2/3", "*", "3/4", "1/2", "0.5"),
-        ("1/2", "/", "1/4", "2", "2"),
-        ("0.5", "+", "1/4", "3/4", "0.75"),
-        (" 4/8 ", "+", "0", "1/2", "0.5"),
-    ],
-)
-def test_calculations(left, operator, right, expected, decimal):
-    result = run(args(left, operator, right))
-
-    assert result["result"] == expected
-    assert result["decimal"] == decimal
+def test_valid_call_returns_result():
+    # Calculation details are tested in test_fractions.py.
+    assert run(args("1/2", "+", "1/4"))["result"] == "3/4"
 
 
 @pytest.mark.parametrize(
@@ -44,10 +30,7 @@ def test_calculations(left, operator, right, expected, decimal):
         (args(1, "+", "1"), "must be a string"),
         (args("1", "%", "1"), "must be one of"),
         (args("abc", "+", "1"), "must be a number"),
-        (args("1/0", "+", "1"), "zero denominator"),
         (args("1", "/", "0"), "Division by zero"),
-        (args("1e999999", "+", "1"), "must be a number"),
-        (args("1" * 13, "+", "1"), "must be a number"),
     ],
 )
 def test_invalid_input_returns_error(arguments, message):

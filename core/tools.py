@@ -11,17 +11,15 @@ receives back.
 """
 
 import json
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from fractions import Fraction
 from typing import Any
 
-MAX_ARGUMENTS_CHARS = 1000
+# Pure logic lives with the MCP server. Until Phase 4 the agent also calls it
+# directly through this local tool definition.
+from mcp_server.tools.fractions import OPERATORS, FractionInputError, calculate
 
-# Integers, fractions ("3/4") or decimals ("0.5"), optionally negative.
-# Digit counts are capped so huge numbers cannot be used to exhaust resources.
-_NUMBER_PATTERN = re.compile(r"-?\d{1,12}(?:/\d{1,12}|\.\d{1,12})?")
+MAX_ARGUMENTS_CHARS = 1000
 
 
 class ToolError(Exception):
@@ -34,39 +32,12 @@ class Tool:
     function: Callable[..., dict[str, Any]]
 
 
-def _parse_number(name: str, value: str) -> Fraction:
-    text = value.strip()
-    if not _NUMBER_PATTERN.fullmatch(text):
-        raise ToolError(f"{name} must be a number like '3', '1/2' or '0.5', got {value!r}.")
-    try:
-        return Fraction(text)
-    except ZeroDivisionError:
-        raise ToolError(f"{name} has a zero denominator.") from None
-
-
 def fraction_calculator(left: str, operator: str, right: str) -> dict[str, Any]:
     """Compute `left <operator> right` exactly using fractions."""
-    a = _parse_number("left", left)
-    b = _parse_number("right", right)
-
-    if operator == "+":
-        result = a + b
-    elif operator == "-":
-        result = a - b
-    elif operator == "*":
-        result = a * b
-    elif operator == "/":
-        if b == 0:
-            raise ToolError("Division by zero is not allowed.")
-        result = a / b
-    else:
-        raise ToolError(f"Unsupported operator: {operator!r}.")
-
-    return {
-        "expression": f"{left.strip()} {operator} {right.strip()}",
-        "result": str(result),
-        "decimal": format(float(result), ".6g"),
-    }
+    try:
+        return calculate(left, operator, right)
+    except FractionInputError as exc:
+        raise ToolError(str(exc)) from None
 
 
 FRACTION_CALCULATOR = Tool(
@@ -82,7 +53,7 @@ FRACTION_CALCULATOR = Tool(
             "type": "object",
             "properties": {
                 "left": {"type": "string", "description": "First number, e.g. '1/2'."},
-                "operator": {"type": "string", "enum": ["+", "-", "*", "/"]},
+                "operator": {"type": "string", "enum": list(OPERATORS)},
                 "right": {"type": "string", "description": "Second number, e.g. '1/4'."},
             },
             "required": ["left", "operator", "right"],
