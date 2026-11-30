@@ -14,8 +14,7 @@ async def test_tool_is_listed_with_schema():
     async with Client(server) as client:
         tools = (await client.list_tools()).tools
 
-    [tool] = tools
-    assert tool.name == "fraction_calculator"
+    tool = next(t for t in tools if t.name == "fraction_calculator")
     schema = tool.input_schema
     assert set(schema["required"]) == {"left", "operator", "right"}
     assert schema["properties"]["operator"]["enum"] == ["+", "-", "*", "/"]
@@ -54,7 +53,11 @@ async def test_resource_is_listed_and_readable():
         resources = (await client.list_resources()).resources
         content = await client.read_resource("clara://guides/fractions")
 
-    assert [str(r.uri) for r in resources] == ["clara://guides/fractions"]
+    assert {str(r.uri) for r in resources} == {
+        "clara://guides/fractions",
+        "clara://study/current-plan",
+        "clara://study/current-section",
+    }
     assert content.contents[0].text == FRACTIONS_GUIDE
 
 

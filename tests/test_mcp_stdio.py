@@ -28,6 +28,6 @@ async def test_server_over_stdio():
             "fraction_calculator", {"left": "2/3", "operator": "+", "right": "3/4"}
         )
 
-    assert [t.name for t in tools] == ["fraction_calculator"]
+    assert "fraction_calculator" in [t.name for t in tools]
     assert result.is_error is False
     assert result.structured_content["result"] == "17/12"

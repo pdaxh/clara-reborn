@@ -158,8 +158,12 @@ Phases 1–4 are implemented: LLM fundamentals, function calling, a standalone M
 - `core/llm.py` — async OpenAI Responses API request with timeout and retry limits (`store=False`)
 - `core/agent_loop.py` — bounded async agent loop: sends tool definitions, executes requested `function_call`s through a tool executor, returns `function_call_output`s with matching `call_id`, and repeats until a text reply or `CLARA_MAX_TOOL_ITERATIONS` model requests; it does not know that tools come from MCP
 - `mcp_client/client.py` — MCP client: starts the server over STDIO (`stdio_client` + `ClientSession`), runs `initialize` and `tools/list`, translates MCP tool schemas to OpenAI function tools (`strict` only when the schema allows it), and executes `tools/call` for discovered tools only; errors, timeouts and invalid arguments become `{"error": ...}` instead of crashing the turn
-- `mcp_server/server.py` — standalone MCP server (`MCPServer`, STDIO) exposing the tool `fraction_calculator`, the resource `clara://guides/fractions` and the prompt `teach_concept(concept, grade)`; it has no knowledge of OpenAI or the agent
+- `mcp_server/server.py` — standalone MCP server (`MCPServer`, STDIO, built by `create_server()`); it has no knowledge of OpenAI or the agent. It exposes:
+  - tools: `fraction_calculator` and the learning flow `save_student_profile`, `get_study_plan`, `start_studying`, `start_quiz`, `submit_answer`, `finish_quiz`, `continue_after_assessment`, `get_learning_progress`
+  - resources: `clara://guides/fractions`, `clara://study/current-plan`, `clara://study/current-section`
+  - prompt: `teach_concept(concept, grade)`
 - `mcp_server/tools/fractions.py` — pure fraction logic used by the MCP server
+- `mcp_server/learning/` — pure learning domain logic for the pilot (fractions, grades 6–9): learning states with allowed transitions, a fixed five-section curriculum with mastery criteria (4 of 5 correct), quiz generation and grading in code, and a `LearningSession` that requires recorded quiz evidence before moving on. Each server process holds one in-memory session; nothing is stored
 - `interfaces/cli.py` + `main.py` — async terminal chat; starts the MCP server once per session and stops it on exit; in-memory history (most recent 20 messages sent per request), input length limit, a visible `[tool: ...]` line per tool call and exit commands (`exit`, `quit`, `avsluta`, Ctrl+C, Ctrl+D)
 
 How a session works:
@@ -174,7 +178,7 @@ Notes and limitations:
 
 - The MCP server's stderr (its logs) is written to `logs/mcp_server.log`, not the chat.
 - The server subprocess only inherits a minimal environment (`HOME`, `PATH`, ...), so `OPENAI_API_KEY` is not passed to it.
-- Only MCP tools are used by the agent; the server's resource and prompt are not used by Clara yet.
+- The agent discovers all MCP tools, including the learning tools, but Clara's prompt does not describe the learning workflow yet (Phase 5.3). The server's resources and prompt are not used by Clara yet.
 - If the server crashes during a session, tool calls return errors; it is not restarted automatically.
 - Tool call items are kept only within a turn; the history between turns contains user and assistant text only.
 - Reasoning models would additionally require encrypted reasoning items to be passed back with `store=False`; this is not implemented, so use a non-reasoning model such as `gpt-4o-mini`.

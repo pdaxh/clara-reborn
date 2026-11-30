@@ -108,8 +108,10 @@ async def test_discover_and_execute_against_real_server():
     async with Client(server) as client:
         toolbox = await McpToolbox.discover(client.session, timeout_seconds=5)
 
-        assert [t["name"] for t in toolbox.openai_tools] == ["fraction_calculator"]
-        assert toolbox.openai_tools[0]["strict"] is True
+        names = [t["name"] for t in toolbox.openai_tools]
+        assert "fraction_calculator" in names and "submit_answer" in names
+        # Every Clara tool schema is compatible with OpenAI strict mode.
+        assert all(t["strict"] for t in toolbox.openai_tools)
 
         output = json.loads(await toolbox.execute("fraction_calculator", ADD_ARGS))
         assert output["result"] == "3/4"
