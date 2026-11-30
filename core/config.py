@@ -19,6 +19,7 @@ DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_MAX_RETRIES = 2
 DEFAULT_MAX_TOOL_ITERATIONS = 5
 DEFAULT_MCP_TIMEOUT_SECONDS = 10.0
+DEFAULT_MAX_SESSION_TURNS = 60
 
 
 class ConfigError(Exception):
@@ -34,6 +35,7 @@ class Settings:
     max_retries: int
     max_tool_iterations: int
     mcp_timeout_seconds: float
+    max_session_turns: int
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
@@ -73,6 +75,9 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     mcp_timeout_seconds = _parse_positive_float(
         environ, "CLARA_MCP_TIMEOUT_SECONDS", DEFAULT_MCP_TIMEOUT_SECONDS
     )
+    max_session_turns = _parse_int(
+        environ, "CLARA_MAX_SESSION_TURNS", DEFAULT_MAX_SESSION_TURNS, minimum=1
+    )
 
     return Settings(
         openai_api_key=api_key,
@@ -82,6 +87,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         max_retries=max_retries,
         max_tool_iterations=max_tool_iterations,
         mcp_timeout_seconds=mcp_timeout_seconds,
+        max_session_turns=max_session_turns,
     )
 
 

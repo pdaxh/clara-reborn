@@ -266,3 +266,27 @@ async def test_quiz_answers_bypass_the_model_and_result_goes_to_model():
     assert output.index("Fråga 2/2: 1/3 + 1/3 = ?") < output.index("Resultat: 2 av 2 rätt.")
     assert model.received[1][-1] == {"role": "developer", "content": "QUIZ RESULT NOTE"}
     assert [m["role"] for m in history] == ["user", "assistant", "developer", "assistant"]
+
+
+async def test_session_ends_at_model_turn_limit():
+    model = FakeModel()
+    output = []
+
+    history = await run_chat(model, input_fn=scripted_input("ett", "två", "tre"),
+                             output_fn=output.append, max_model_turns=2)
+
+    assert len(model.received) == 2
+    assert [m["content"] for m in history if m["role"] == "user"] == ["ett", "två"]
+    assert "gräns på 2 svar" in output[-1]
+
+
+async def test_quiz_answers_do_not_count_towards_turn_limit():
+    model = FakeModel()
+    quiz = FakeQuiz(answers=2)
+
+    await run_chat(model, input_fn=scripted_input("Kan vi köra quiz?", "3/4", "2/3"),
+                   output_fn=lambda _: None, quiz=quiz, max_model_turns=2)
+
+    # Two model turns (the request and the feedback); both quiz answers were still graded.
+    assert len(model.received) == 2
+    assert quiz.received == ["3/4", "2/3"]

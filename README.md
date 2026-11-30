@@ -231,6 +231,7 @@ OPENAI_TIMEOUT_SECONDS=30
 OPENAI_MAX_RETRIES=2
 CLARA_MAX_TOOL_ITERATIONS=5  # max model requests per turn
 CLARA_MCP_TIMEOUT_SECONDS=10 # MCP handshake and tool call timeout
+CLARA_MAX_SESSION_TURNS=60   # max model replies per session (quiz answers do not count)
 ```
 
 Later phases are expected to add settings such as `CLARA_DATABASE_PATH` and `LOG_LEVEL`.

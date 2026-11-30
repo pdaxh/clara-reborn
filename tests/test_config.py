@@ -3,6 +3,7 @@ import pytest
 from core.config import (
     DEFAULT_LANGUAGE,
     DEFAULT_MAX_RETRIES,
+    DEFAULT_MAX_SESSION_TURNS,
     DEFAULT_MAX_TOOL_ITERATIONS,
     DEFAULT_MCP_TIMEOUT_SECONDS,
     DEFAULT_MODEL,
@@ -24,6 +25,7 @@ def test_defaults_are_applied_when_only_key_is_set():
     assert settings.max_retries == DEFAULT_MAX_RETRIES
     assert settings.max_tool_iterations == DEFAULT_MAX_TOOL_ITERATIONS
     assert settings.mcp_timeout_seconds == DEFAULT_MCP_TIMEOUT_SECONDS
+    assert settings.max_session_turns == DEFAULT_MAX_SESSION_TURNS
 
 
 def test_values_are_read_from_environment():
@@ -36,6 +38,7 @@ def test_values_are_read_from_environment():
             "OPENAI_MAX_RETRIES": "0",
             "CLARA_MAX_TOOL_ITERATIONS": "3",
             "CLARA_MCP_TIMEOUT_SECONDS": "4",
+            "CLARA_MAX_SESSION_TURNS": "7",
         }
     )
 
@@ -45,6 +48,7 @@ def test_values_are_read_from_environment():
     assert settings.max_retries == 0
     assert settings.max_tool_iterations == 3
     assert settings.mcp_timeout_seconds == 4.0
+    assert settings.max_session_turns == 7
 
 
 @pytest.mark.parametrize("environ", [{}, {"OPENAI_API_KEY": "   "}])
@@ -87,3 +91,9 @@ def test_invalid_max_tool_iterations_raises(value):
 def test_invalid_mcp_timeout_raises(value):
     with pytest.raises(ConfigError, match="CLARA_MCP_TIMEOUT_SECONDS"):
         load_settings({"OPENAI_API_KEY": FAKE_KEY, "CLARA_MCP_TIMEOUT_SECONDS": value})
+
+
+@pytest.mark.parametrize("value", ["lots", "0"])
+def test_invalid_max_session_turns_raises(value):
+    with pytest.raises(ConfigError, match="CLARA_MAX_SESSION_TURNS"):
+        load_settings({"OPENAI_API_KEY": FAKE_KEY, "CLARA_MAX_SESSION_TURNS": value})

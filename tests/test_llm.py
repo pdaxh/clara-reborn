@@ -81,6 +81,7 @@ def test_create_client_applies_limits_without_network():
         max_retries=1,
         max_tool_iterations=5,
         mcp_timeout_seconds=10.0,
+        max_session_turns=60,
     )
 
     client = create_client(settings)

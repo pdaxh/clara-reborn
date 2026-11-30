@@ -39,6 +39,8 @@ TEXTS = {
         "goodbye": "Hej då! Lycka till med studierna.",
         "too_long": f"Meddelandet är för långt (max {MAX_INPUT_CHARS} tecken).",
         "error": "Kunde inte få svar från modellen. Försök igen.",
+        "turn_limit": "Sessionens gräns på {limit} svar från Clara är nådd. "
+        "Starta programmet igen för att fortsätta (framstegen sparas inte).",
     },
     "en": {
         "greeting": "Hi! I'm Clara, your study tutor. What would you like to learn today?\n"
@@ -47,6 +49,8 @@ TEXTS = {
         "goodbye": "Goodbye! Good luck with your studies.",
         "too_long": f"The message is too long (max {MAX_INPUT_CHARS} characters).",
         "error": "Could not get a reply from the model. Please try again.",
+        "turn_limit": "The session limit of {limit} replies from Clara has been reached. "
+        "Start the program again to continue (progress is not saved).",
     },
 }
 
@@ -141,15 +145,20 @@ async def run_chat(
     output_fn: Callable[[str], None] = print,
     status_fn: StatusFn | None = None,
     quiz: QuizFlow | None = None,
+    max_model_turns: int | None = None,
 ) -> list[Message]:
     """Run the conversation loop until the user exits. Returns the history.
 
     While a quiz is active, answers go to `quiz` (graded in code) instead of
     the model. When the quiz finishes, the server's result is added to the
     history as a developer message and the model gives feedback.
+
+    `max_model_turns` bounds the number of model turns (the cost) per session;
+    quiz answers graded in code do not count.
     """
     texts = TEXTS[language]
     history: list[Message] = []
+    model_turns = 0
     output_fn(texts["greeting"])
 
     while True:
@@ -179,6 +188,12 @@ async def run_chat(
         else:
             history.append({"role": "user", "content": user_text})
 
+        if max_model_turns is not None and model_turns >= max_model_turns:
+            if history[-1]["role"] == "user":
+                history.pop()  # it will not be answered
+            output_fn(texts["turn_limit"].format(limit=max_model_turns))
+            return history
+        model_turns += 1
         try:
             result = await reply_fn(history[-MAX_HISTORY_MESSAGES:])
         except (LLMError, AgentLoopError):
@@ -232,7 +247,13 @@ async def run_session(settings: Settings, instructions: str) -> None:
                 return describe_status(await toolbox.read_resource_text(STATUS_RESOURCE))
 
             quiz = QuizFlow(toolbox, settings.language)
-            await run_chat(reply_fn, language=settings.language, status_fn=status_fn, quiz=quiz)
+            await run_chat(
+                reply_fn,
+                language=settings.language,
+                status_fn=status_fn,
+                quiz=quiz,
+                max_model_turns=settings.max_session_turns,
+            )
 
 
 def main() -> int:
